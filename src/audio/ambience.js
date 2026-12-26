@@ -1,7 +1,16 @@
 // The last dining car: wheels over rail joints, groaning timber and iron, wind and snow
-// on the panes, a buzzing lamp and, now and then, a horn a long way off.
+// on the panes, a buzzing lamp and, now and then, a horn a long way off. Each theme has its own weather.
 import { tone, noise, createVoice, filtered, rand } from './synth.js';
 import { PERIOD, onRail } from './rail.js';
+
+// how loud the wind and the wheels are, and what is heard over them: [bed of rain, press of water]
+const WEATHER = {
+  snow: { wind: 1, wheels: 1, rain: 0, water: 0 },
+  sand: { wind: 1.7, wheels: 0.9, rain: 0, water: 0 },
+  rain: { wind: 0.5, wheels: 0.9, rain: 1, water: 0 },
+  marsh: { wind: 0.35, wheels: 0.75, rain: 0, water: 0.15 },
+  bubbles: { wind: 0.06, wheels: 0.6, rain: 0, water: 1 },
+};
 
 export function createAmbience(ctx, bus, buffers, state) {
   const start = ctx.currentTime;
@@ -15,8 +24,10 @@ export function createAmbience(ctx, bus, buffers, state) {
   out.gain.setValueAtTime(0, start);
   out.gain.linearRampToValueAtTime(1, start + 2.5);
   out.connect(bus.dry);
-  const rumbleOut = gain(1, out); // follows the train's speed
-  const windOut = gain(1, out);
+  const wheelsLevel = gain(1, out), windLevel = gain(1, out); // set by the theme
+  const rainOut = gain(0, out), waterOut = gain(0, out);
+  const rumbleOut = gain(1, wheelsLevel); // follows the train's speed
+  const windOut = gain(1, windLevel);
   const lampOut = gain(1, out);
 
   function bed(to, buffer, type, freq, q, level, lfoRate, lfoDepth, sweep = 0) {
@@ -50,6 +61,10 @@ export function createAmbience(ctx, bus, buffers, state) {
   bed(windOut, buffers.white, 'bandpass', 620, 2.2, 0.014, 0.083, 0.7, 260);
   bed(windOut, buffers.white, 'bandpass', 1500, 5, 0.004, 0.131, 0.8, 420);
   bed(windOut, buffers.white, 'highpass', 6500, 0.5, 0.003, 0.057, 0.5);
+  bed(rainOut, buffers.white, 'bandpass', 3400, 0.35, 0.017, 0.071, 0.25);
+  bed(rainOut, buffers.brown, 'bandpass', 700, 0.6, 0.03, 0.043, 0.3);
+  bed(waterOut, buffers.brown, 'lowpass', 150, 0.9, 0.17, 0.061, 0.35, 40);
+  bed(waterOut, buffers.white, 'bandpass', 380, 3, 0.006, 0.097, 0.6, 130);
 
   // lamp: mains hum with a thin rattle in the glass
   for (const [freq, type, level] of [[100, 'sawtooth', 0.0045], [2400.5, 'sine', 0.0007]]) {
@@ -66,7 +81,8 @@ export function createAmbience(ctx, bus, buffers, state) {
   }
 
   let joint = onRail(start);
-  let snow = start + 0.2;
+  let snow = start + 0.2; // the next grain, drop, chirp or bubble
+  let weather = 'snow';
   let groan = start + rand(3, 8);
   let flicker = start + rand(5, 12);
   let horn = start + rand(9, 18);
@@ -151,8 +167,50 @@ export function createAmbience(ctx, bus, buffers, state) {
     }
   }
 
+  // each plays one sound at `t` and returns the wait until the next
+  const SOUNDS = {
+    sand(t) {
+      const v = voice({ send: 0.05, pan: rand(-0.9, 0.9) }, windOut);
+      noise(v, buffers.white, { t, dur: rand(0.03, 0.16), type: 'bandpass', freq: rand(2600, 5200), q: 0.8, gain: rand(0.004, 0.014), attack: 0.02 });
+      return Math.random() < 0.12 ? rand(0.5, 1.6) : rand(0.03, 0.14);
+    },
+    rain(t) {
+      const v = voice({ send: 0.12, pan: rand(-0.95, 0.95) });
+      noise(v, buffers.white, { t, dur: rand(0.01, 0.028), type: 'bandpass', freq: rand(1500, 4800), q: 2.5, gain: rand(0.008, 0.034), attack: 0.001 });
+      return rand(0.03, 0.12);
+    },
+    // frogs near the line and something smaller in the reeds
+    marsh(t) {
+      const v = voice({ send: 0.5, pan: rand(-0.9, 0.9) });
+      if (Math.random() < 0.35) {
+        const f = rand(150, 240);
+        for (let i = 0; i < 2 + Math.floor(rand(0, 3)); i++) tone(v, { t: t + i * 0.19, type: 'triangle', freq: f, to: f * 1.5, glide: 0.08, gain: rand(0.012, 0.024), dur: 0.12, attack: 0.012 });
+        return rand(0.9, 2.6);
+      }
+      const f = rand(3100, 4200);
+      for (let i = 0; i < 4 + Math.floor(rand(0, 5)); i++) tone(v, { t: t + i * 0.062, freq: f, gain: 0.0045, dur: 0.035, attack: 0.006 });
+      return rand(0.35, 1.3);
+    },
+    bubbles(t) {
+      const v = voice({ send: 0.45, pan: rand(-0.8, 0.8) });
+      const n = 1 + Math.floor(rand(0, 5));
+      for (let i = 0; i < n; i++) {
+        const f = rand(240, 620);
+        tone(v, { t: t + i * rand(0.05, 0.1), freq: f, to: f * rand(1.7, 2.5), glide: 0.07, gain: rand(0.008, 0.02), dur: 0.08, attack: 0.006 });
+      }
+      return rand(0.4, 2.2);
+    },
+  };
+
+  function setWeather(name, now) {
+    weather = Object.hasOwn(WEATHER, name) ? name : 'snow';
+    const w = WEATHER[weather];
+    for (const [node, level] of [[windLevel, w.wind], [wheelsLevel, w.wheels], [rainOut, w.rain], [waterOut, w.water]]) node.gain.setTargetAtTime(level, now, 0.7);
+  }
+
   return {
     setMode,
+    setWeather,
     pump(now, until) {
       if (joint < now) joint = onRail(now);
       snow = Math.max(snow, now);
@@ -160,6 +218,7 @@ export function createAmbience(ctx, bus, buffers, state) {
       flicker = Math.max(flicker, now);
       horn = Math.max(horn, now);
       wheels(until);
+      while (weather !== 'snow' && snow < until) snow += Math.max(0.01, SOUNDS[weather](snow));
       // grains of snow ticking on the glass, thicker in gusts
       while (snow < until) {
         const v = voice({ send: 0.1, pan: rand(-0.9, 0.9) }, windOut);

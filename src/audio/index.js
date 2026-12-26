@@ -13,7 +13,7 @@ const MODE_NAMES = ['title', 'play', 'win', 'lose'];
 
 // options (all optional, used by tests): { context, music:false, ambience:false }
 export function createAudio(options = {}) {
-  const state = { tension: 0, mode: 'title', muted: false, volume: { master: 0.8, music: 0.7, sfx: 0.85 } };
+  const state = { tension: 0, mode: 'title', weather: 'snow', muted: false, volume: { master: 0.8, music: 0.7, sfx: 0.85 } };
   let ctx = null;
   let offline = false;
   let nodes = null;
@@ -145,6 +145,7 @@ export function createAudio(options = {}) {
     if (options.ambience !== false) {
       ambience = createAmbience(ctx, nodes.ambience, buffers, state);
       ambience.setMode(state.mode, ctx.currentTime);
+      ambience.setWeather(state.weather, ctx.currentTime);
     }
     if (options.music !== false) {
       music = createMusic(ctx, nodes.music, buffers, state);
@@ -265,6 +266,11 @@ export function createAudio(options = {}) {
       } catch (err) {
         console.warn('audio mode', err);
       }
+    },
+    /** What is heard outside: 'snow', 'sand', 'rain', 'marsh' or 'bubbles'. */
+    setWeather(name) {
+      state.weather = name;
+      if (nodes) ambience?.setWeather(name, ctx.currentTime);
     },
     setVolume(v = {}) {
       for (const key of ['master', 'music', 'sfx']) {
