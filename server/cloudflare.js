@@ -27,7 +27,14 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/') return Response.redirect(`${url.origin}${HOME}${url.search}`, 302); // the workers.dev address
-    if (url.pathname !== `${HOME}ws`) return env.ASSETS.fetch(request);
+    if (url.pathname !== `${HOME}ws`) {
+      const found = await env.ASSETS.fetch(request);
+      if (found.status !== 404) return found;
+      // while a new version spreads, its files can be missing for a moment: nobody may remember that for a year
+      const missing = new Response(found.body, found);
+      missing.headers.set('Cache-Control', 'no-store');
+      return missing;
+    }
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     if (!sameOrigin(request)) return new Response('Forbidden', { status: 403 });
     return env.STATION.getByName('main').fetch(request);
