@@ -528,7 +528,8 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
       frameBase();
       director.setSeats(seats);
     },
-    expectCrowd() { director.expectCrowd(); },
+    /** A table with these seats may follow: start fetching who sits there. */
+    expect(mode, seats) { director.expect(mode, seats); },
     sync(view) { director.sync(view); },
     play(event, view) { return director.play(event, view); },
     consider(seat) { director.consider(seat); },

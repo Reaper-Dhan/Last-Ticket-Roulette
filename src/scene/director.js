@@ -100,7 +100,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   selfPlate.castShadow = selfPlate.receiveShadow = true;
   root.add(selfPlate);
 
-  // heat: three little coal sockets, lit ones say how much the next live shell takes
+  // nerve: three little coal sockets, lit ones say how much a hit takes from whoever holds the gun
   const chargeGroup = new THREE.Group();
   const chargeCoals = [];
   const coalGeo = new THREE.IcosahedronGeometry(0.017, 0);
@@ -497,7 +497,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
 
   // What the title screen shows before there is a game.
   const demo = () => ({
-    turn: mine, phase: 'play', seats: seatsNow(), damage: 2, heat: 3, coal: false, loadSize: 12, shellIndex: 2,
+    turn: mine, phase: 'play', seats: seatsNow(), damage: 2, coal: false, loadSize: 12, shellIndex: 2,
     rack: ['thermos', 'brake', 'whistle', 'fork'],
     bag: Object.fromEntries(seatsNow().map((s, i) => [s, i ? ['timetable', 'coal'] : ['points', 'badge', 'thermos']])),
     lives: Object.fromEntries(seatsNow().map((s) => [s, 3])), maxLives: Object.fromEntries(seatsNow().map((s) => [s, 3])),
@@ -638,14 +638,19 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   };
 
   const layout = () => layoutFor(portrait, gameMode, seatsNow().length - 1);
-  function setSeats({ mine: m = 'p1', mode: md = 'solo', seats = null } = {}) {
+  /** Figures are fetched when a table with them is coming up, never for a table nobody may open. */
+  function expect(md, seats) {
+    const names = seats.filter((s) => s !== 'con').map((s) => HUMANS[md === 'last' ? seatNo(s) : s === 'p2' ? 1 : 0]);
+    loadHumans(() => { stale = true; }, names);
+  }
+  function setSeats({ mine: m = 'p1', mode: md = 'solo', seats = null } = {}, real = true) {
     gameMode = md;
     mine = m;
     wipe();
     roles = rolesFor(md, m, seats);
     L = layout();
     setTable();
-    if (md === 'last') loadHumans(() => { stale = true; }, seatsNow().map((s) => HUMANS[seatNo(s)]));
+    if (real) expect(md, seatsNow());
     // a traveller keeps their face whichever chair you see them from
     const variant = (seat) => (md === 'last' ? seatNo(seat) : seat === 'p2' ? 1 : 0);
     for (const role of OTHERS) {
@@ -997,6 +1002,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       v.turn = e.seat;
       const role = roleOf(e.seat);
       v.silenced[e.seat] = !!e.blocked;
+      setDamage(e.damage ?? 1);
+      gunData.setHeat?.((v.damage - 1) / 2);
       if (roles[role]) hushMarks[role].visible = !!e.blocked;
       for (const r of OTHERS) {
         if (!roles[r] || v.out[roles[r]]) continue;
@@ -1375,7 +1382,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       await goDark(e.seat, view);
     },
 
-    async heat(e) {
+    async nerve(e) {
+      if (e.seat !== v.turn) return; // whistled away while somebody else has the gun
       const rose = e.damage > v.damage;
       setDamage(e.damage);
       gunData.setHeat?.((e.damage - 1) / 2);
@@ -1624,8 +1632,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   }
 
   const api = {
-    /** The figures for the last four chairs are only fetched when a table may need them. */
-    expectCrowd() { loadHumans(() => { stale = true; }, HUMANS); },
+    expect,
     sync, play, update, setHover, crowns, busy: () => held,
     consider(seat) { considered = seat ? (seat === mine ? { kind: 'self' } : { kind: 'seat', seat }) : null; },
     snapshot, setSeats, setPortrait, aim: () => lastAim,
@@ -1647,7 +1654,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     },
   };
 
-  setSeats({ mine: 'p1', mode: 'solo' });
+  setSeats({ mine: 'p1', mode: 'solo' }, false);
   function swapIn() {
     if (!stale || held || follow) return;
     stale = false;
@@ -1659,6 +1666,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     buildMe();
     placeChars();
   }
-  loadHumans(() => { stale = true; }, ['conductor', ...HUMANS.slice(0, 4)]);
+  loadHumans(() => { stale = true; }, ['conductor']);
   return api;
 }

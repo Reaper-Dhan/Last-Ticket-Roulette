@@ -3,6 +3,7 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Vector3 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { gunzipSync } from 'three/addons/libs/fflate.module.js';
 
 export const HUMANS = ['anselm', 'quill', 'tamsin', 'ode', 'vesper', 'rao', 'ilse', 'pell']; // by seat; 'conductor' is one too
 const loaded = {};
@@ -14,13 +15,24 @@ export const human = (name) => loaded[name] ?? null;
 /** Still on its way: better an empty seat for a moment than the drawn figure, then a swap. */
 export const awaited = (name) => !loaded[name] && !failed.has(name);
 
+// The files are zipped by tools/humans/pack.mjs, because hosts do not compress models on their way out.
+async function fetchFigure(name) {
+  const res = await fetch(`models/${name}.glb.gz`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const file = await res.arrayBuffer();
+  const bytes = new Uint8Array(file);
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return file; // some hosts unzip it on the way
+  if (typeof DecompressionStream === 'function') return new Response(new Blob([file]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  return gunzipSync(bytes).buffer; // Safari before 16.4
+}
+
 /** Fetches each figure once. Whatever fails is simply left out, and the drawn figure stays. */
 export function loadHumans(onEach, names) {
   const loader = new GLTFLoader();
   return Promise.all(names.map((name) => {
     loading[name] ??= (async () => {
       try {
-        const { scene } = await loader.loadAsync(`models/${name}.glb`);
+        const { scene } = await loader.parseAsync(await fetchFigure(name), 'models/');
         stains[name] = { uBlood: { value: 0 }, uWound: { value: new Vector3() } };
         loaded[name] = prepare(scene, stains[name]);
         onEach?.(name);

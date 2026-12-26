@@ -17,6 +17,7 @@ const TYPES = {
   '.woff2': 'font/woff2',
   '.wasm': 'application/wasm',
   '.glb': 'model/gltf-binary',
+  '.gz': 'application/gzip',
   '.flac': 'audio/flac',
   '.txt': 'text/plain; charset=utf-8',
 };
