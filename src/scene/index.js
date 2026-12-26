@@ -4,6 +4,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { createWorld } from './world.js';
 import { createFx, createTweens } from './fx.js';
 import { createDirector } from './director.js';
+import { createScaler } from './scaler.js';
 import { themeOf } from '../themes.js';
 
 const VERT = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }';
@@ -176,11 +177,12 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
      powerPreference: 'high-performance' });
   // reading every shader's log back holds the page up for half a second; add ?shaders when writing one
   renderer.debug.checkShaderErrors = /[?&]shaders\b/.test(location.search);
-  // Render scale drops on GPUs that cannot hold a smooth frame rate at full resolution.
-  const MIN_SCALE = 0.6;
-  let renderScale = 1;
+  const scaler = createScaler({
+    timed: !!renderer.getContext().getExtension?.('EXT_disjoint_timer_query_webgl2'),
+    min: (window.devicePixelRatio || 1) >= 1.4 ? 0.6 : 0.75, // on a coarse screen every missing pixel shows
+  });
   // the canvas stays at native resolution; only the scene behind it is scaled
-  const pixelRatio = () => (high ? Math.min(window.devicePixelRatio || 1, 1.5) : renderScale);
+  const pixelRatio = () => (high ? Math.min(window.devicePixelRatio || 1, 1.5) : scaler.scale);
   renderer.setPixelRatio(pixelRatio());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -325,13 +327,12 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
     frameBase();
     camera.updateProjectionMatrix();
     const pr = renderer.getPixelRatio();
-    post?.resize(renderScale);
+    post?.resize(scaler.scale);
   }
 
   // ---------- loop ----------
   let raf = 0, last = performance.now(), time = 0, disposed = false;
-  let slowSum = 0, slowCount = -40; // skip the first frames: shaders are still compiling
-  let ceiling = 1, smoothRuns = 0, frameNo = 0;
+  let frameNo = 0;
   // Where the browser can time the GPU, a slow frame only costs resolution if the GPU is what was slow;
   // a busy processor gains nothing from a blurrier picture.
   const gl = renderer.getContext();
@@ -353,39 +354,16 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
     gl.endQuery(timer.TIME_ELAPSED_EXT);
     waiting = query;
   }
-  function adapt(rawDt) {
-    if (rawDt > 0.5) return; // a stall or tab switch, not a slow GPU
-    if (++slowCount <= 0) return;
-    slowSum += rawDt;
-    if (slowCount < 24) return;
-    const avg = slowSum / slowCount;
-    slowSum = 0;
-    slowCount = -4;
-    if (avg > 1 / 48 && renderScale > MIN_SCALE && !(timer && gpuMs < 14)) {
-      // pixel cost goes with the square of the scale
-      smoothRuns = 0;
-      ceiling = renderScale * 0.97;
-      renderScale = Math.max(MIN_SCALE, renderScale * Math.max(0.75, Math.min(0.92, Math.sqrt(1 / 55 / avg))));
-      resize();
-    } else if ((avg < 1 / 57 || (gpuMs && gpuMs < 11)) && renderScale < (gpuMs && gpuMs < 11 ? (ceiling = 1) : ceiling)) {
-      // a hitch should not leave the picture soft for good
-      if (++smoothRuns >= 6) {
-        smoothRuns = 0;
-        renderScale = Math.min(ceiling, renderScale * 1.1);
-        resize();
-      }
-    } else smoothRuns = 0;
-  }
   function frame(now) {
     raf = requestAnimationFrame(frame);
     const rawDt = Math.max(0, (now - last) / 1000);
-    adapt(rawDt);
+    if (scaler.step(rawDt, gpuMs)) resize();
     const dt = Math.min(0.1, rawDt);
     last = now;
     time += dt;
     tweens.update();
-    // the shadow map at half rate is indistinguishable and much cheaper
-    renderer.shadowMap.needsUpdate = (frameNo++ & 1) === 0;
+    // the shadow map at half rate is indistinguishable and much cheaper; a full table is half of all the work, so less still
+    renderer.shadowMap.needsUpdate = frameNo++ % (crowd > 4 ? 3 : 2) === 0;
     director.update(dt, time);
     world.update(dt, time, reduced);
 
@@ -525,6 +503,7 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
     cues: true, // onCue('aim' | 'fire') is called, so the UI need not guess the timing
     setSeats(seats) {
       crowd = seats?.mode === 'last' ? seats.seats?.length ?? 4 : 0;
+      scaler.forget();
       frameBase();
       director.setSeats(seats);
     },
@@ -555,9 +534,9 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
     },
     // for tooling: screen position of a pick target
     debug: {
-      renderScale: () => renderScale,
+      renderScale: () => scaler.scale,
       gpuMs: () => +gpuMs.toFixed(1),
-      setScale(v) { renderScale = v; slowCount = -1e9; resize(); }, // fixes the scale, for measuring
+      setScale(v) { scaler.fix(v); resize(); }, // fixes the scale, for measuring
       snapshot: () => director.snapshot(),
       info: () => ({ ...renderer.info.render }),
       aim: () => director.aim(),
