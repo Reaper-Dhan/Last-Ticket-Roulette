@@ -1,6 +1,6 @@
 # Hollow Six
 
-A night train, a blizzard, a twelve-shell 12-gauge and the Conductor. An original browser game built with
+A night train, a blizzard, a 12-gauge loaded with six to twelve shells and the Conductor. An original browser game built with
 three.js, with a solo story, two-player co-op, two-player duel and Last Ticket (two to eight seats, last one
 standing).
 

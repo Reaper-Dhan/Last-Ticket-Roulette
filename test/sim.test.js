@@ -10,7 +10,7 @@ function invariants(g, events) {
     assert.ok(s.fare[seat] >= 0 && s.fare[seat] <= 9);
     assert.ok(s.bag[seat].length <= 4 && s.bag[seat].every((id) => ITEMS[id]));
   }
-  assert.ok(s.damage >= 1 && s.damage <= 3 && s.loadSize === 12);
+  assert.ok(s.damage >= 1 && s.damage <= 3 && s.loadSize >= 6 && s.loadSize <= 12);
   assert.ok(s.blankLeft >= 0 && s.liveLeft >= 0);
   assert.equal(s.blankLeft + s.liveLeft, s.loadSize - s.shellIndex);
   const end = events.findIndex((e) => e.type === 'roundEnd');

@@ -49,6 +49,7 @@ test('aims a sure blank at itself at any skill', () => {
 
 test('pulls the brake when both choices are bad', () => {
   const g = setup(['blank'], ['brake']);
+  g.state.loadSize = 12;
   g.state.liveLeft = 9;
   g.state.lives.p1 = 4;
   g.state.badge.p1 = true;

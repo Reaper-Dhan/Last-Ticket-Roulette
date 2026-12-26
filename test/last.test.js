@@ -25,7 +25,7 @@ test('Last Ticket tables, start state and a random opener', () => {
     openers.add(s.turn);
     assert.deepEqual([s.phase, s.winner, s.winnerSeat, s.score], ['play', null, null, { A: 0, B: 0, C: 0, D: 0 }]);
     assert.deepEqual(Object.values(s.lives), [4, 4, 4, 4]);
-    assert.equal(s.loadSize, 12);
+    assert.ok(s.loadSize >= 6 && s.loadSize <= 12);
   }
   assert.equal(openers.size, 4);
   assert.throws(() => createGame({ mode: 'last', round: 1 }), /no round/);

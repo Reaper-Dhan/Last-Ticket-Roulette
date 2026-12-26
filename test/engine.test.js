@@ -22,7 +22,7 @@ const at = (mode, seat) => {
 test('item, round and mode tables follow the contract', () => {
   assert.deepEqual(Object.fromEntries(Object.values(ITEMS).map((i) => [i.id, i.cost])),
     { fork: 1, timetable: 1, brake: 1, thermos: 2, coal: 1, points: 2, badge: 2, whistle: 2 });
-  assert.deepEqual(ROUNDS.map((r) => [r.name, r.lives, r.load]), [['Departure', 3, 12], ['Tunnel', 4, 12], ['Terminus', 5, 12]]);
+  assert.deepEqual(ROUNDS.map((r) => [r.name, r.lives]), [['Departure', 3], ['Tunnel', 4], ['Terminus', 5]]);
   assert.deepEqual(MODES.solo.order, ['p1', 'con']);
   assert.deepEqual(MODES.duel.order, ['p1', 'p2']);
   assert.deepEqual(MODES.coop.order, ['p1', 'con', 'p2', 'con']);
@@ -48,7 +48,7 @@ test('start: events, starting values, load composition in every mode', () => {
           assert.deepEqual(s.bag[seat], []);
         }
         assert.deepEqual(ev[0].lives, s.maxLives);
-        assert.equal(s.loadSize, 12);
+        assert.ok(s.loadSize >= 6 && s.loadSize <= 12);
         assert.ok(s.liveLeft >= 1 && s.liveLeft < s.loadSize && s.blankLeft + s.liveLeft === s.loadSize);
         assert.ok(s.liveLeft / s.loadSize >= 0.33 && s.liveLeft / s.loadSize <= 0.56);
         assert.ok(s.rack.length === 4 && s.rack.every((id) => ITEMS[id]));
@@ -114,17 +114,18 @@ test('empty gun reloads; turn is kept or passed as usual, fare +1, rack refilled
   }
 });
 
-test('the trolley restocks the rack and pays 1 fare once, after the sixth shell', () => {
+test('the trolley restocks the rack and pays 1 fare once, halfway through the load', () => {
   const g = createGame({ seed: 5 });
   g.start();
   const seen = [];
-  for (let i = 1; i <= 11; i++) {
+  const half = Math.ceil(g.state.loadSize / 2);
+  for (let i = 1; i < g.state.loadSize; i++) {
     g.state.bag[g.state.turn] = ['brake'];
-    if (i === 6) g.state.rack = [null, 'fork', null, null];
+    if (i === half) g.state.rack = [null, 'fork', null, null];
     const ev = types(use(g));
     if (ev.includes('restock')) seen.push([i, ...ev]);
   }
-  assert.deepEqual(seen, [[6, 'use', 'eject', 'restock', 'fare', 'fare', 'chamber']]);
+  assert.deepEqual(seen, [[half, 'use', 'eject', 'restock', 'fare', 'fare', 'chamber']]);
   assert.ok(g.state.rack.every(Boolean) && g.state.rack[1] === 'fork');
   assert.deepEqual(g.state.fare, { p1: 3, con: 3 });
 });
@@ -513,4 +514,32 @@ test('views are copies', () => {
   v.bag.p1.push('fork');
   assert.equal(g.state.lives.p1, ROUNDS[0].lives);
   assert.deepEqual(g.state.bag.p1, []);
+});
+
+test('every load is six to twelve shells, each size as likely; the trolley comes halfway', () => {
+  const sizes = {};
+  for (let seed = 0; seed < 7000; seed++) {
+    const g = createGame({ mode: 'solo', seed });
+    const { size, live, blank } = g.start().find((e) => e.type === 'loaded');
+    assert.equal(live + blank, size);
+    sizes[size] = (sizes[size] ?? 0) + 1;
+  }
+  assert.deepEqual(Object.keys(sizes).map(Number), [6, 7, 8, 9, 10, 11, 12]);
+  for (const n of Object.values(sizes)) assert.ok(n > 850 && n < 1150, JSON.stringify(sizes));
+
+  const met = new Set();
+  for (let seed = 0; met.size < 7 && seed < 500; seed++) {
+    const g = createGame({ mode: 'duel', seed });
+    g.start();
+    const size = g.state.loadSize;
+    if (met.has(size)) continue;
+    met.add(size);
+    const at = [];
+    for (let i = 1; i < size; i++) { // eject shell after shell
+      give(g, 'brake');
+      if (types(use(g)).includes('restock')) at.push(i);
+    }
+    assert.deepEqual(at, [Math.ceil(size / 2)], `a load of ${size}`);
+  }
+  assert.equal(met.size, 7);
 });

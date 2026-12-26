@@ -57,7 +57,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     on.hideHud();
     open('title', `
       <h1 id="dlg-title">Hollow Six</h1>
-      <p class="tagline">One 12-gauge. Twelve shells. Up to eight passengers, and one ticket home.</p>
+      <p class="tagline">One 12-gauge. Six to twelve shells. Up to eight passengers, and one ticket home.</p>
       <div class="stack">
         <button type="button" class="primary" data-cmd="last" data-focus>Last Ticket <small>2 to 8 players, one shotgun, last one alive wins</small></button>
         <button type="button" class="primary iron" data-cmd="solo">Solo story <small>you against the Conductor</small></button>
@@ -225,7 +225,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     open('rules', `
       <h2 id="dlg-title">How it works</h2>
       <ol class="steps">
-        <li><p>The shotgun is loaded with some ${MARK.live} <b>live</b> and some ${MARK.blank} <b>blank</b> shells. You know how many of each, but not the order.</p></li>
+        <li><p>The shotgun is loaded with 6 to 12 shells, some ${MARK.live} <b>live</b> and some ${MARK.blank} <b>blank</b>. You know how many of each, but not the order.</p></li>
         <li><p>On your turn, <b>shoot someone</b>: pick the plate by their head. Live takes a life. Then the turn passes.</p></li>
         <li><p>Or <b>shoot yourself</b>. If it is blank you earn a coin and go again. If it is live, you lose a life.</p></li>
         <li><p>Spend coins in the <b>shop</b>, and use your items <b>before</b> you shoot. Last one alive wins.</p></li>
@@ -234,7 +234,7 @@ export function createScreens(root, { settings, items, on, hud }) {
       <ul class="items" aria-label="Items">${list}</ul>
       <details><summary>The finer points</summary><ul>
         <li><b>Heat:</b> every third blank makes live shells take 1 more life, up to 3. A live shot cools the barrel.</li>
-        <li><b>Coins:</b> a blank aimed at someone else pays <i>them</i> 1 coin. Everyone gets 1 whenever the shop is restocked: at each load, and after six shells.</li>
+        <li><b>Coins:</b> a blank aimed at someone else pays <i>them</i> 1 coin. Everyone gets 1 whenever the shop is restocked: at each load, and again halfway through it.</li>
         <li><b>Items:</b> you can hold four.</li>
         <li><b>Solo and co-op:</b> three parts, with 3, 4, then 5 lives. Lose one and you can run it again.</li>
         <li><b>Co-op:</b> you can hand items to your partner, and you can shoot them. Don’t.</li>

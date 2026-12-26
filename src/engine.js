@@ -14,22 +14,24 @@ export const ITEMS = Object.freeze({
 });
 
 // `conExtra`: lives the Conductor gets on top, in co-op only.
-const round = (name, lives, load, conExtra) => Object.freeze({ name, lives, load, conExtra });
+const round = (name, lives, conExtra) => Object.freeze({ name, lives, conExtra });
 
-// Every load fills the tube. Halfway through it, the trolley comes by and restocks the rack.
+// The tube holds twelve; every load is anything from half of that to all of it.
+export const MIN_LOAD = 6;
 export const MAGAZINE = 12;
-export const TROLLEY_AT = 6;
+// Halfway through a load, the trolley comes by and restocks the rack.
+export const trolleyAt = (size) => Math.ceil(size / 2);
 
 export const ROUNDS = Object.freeze([
-  round('Departure', 3, MAGAZINE, 1),
-  round('Tunnel', 4, MAGAZINE, 1),
-  round('Terminus', 5, MAGAZINE, 2),
+  round('Departure', 3, 1),
+  round('Tunnel', 4, 1),
+  round('Terminus', 5, 2),
 ]);
 
 // Last Ticket is a single round of its own. A bigger table gets fewer lives each, or it would never end.
 export const LAST_SEATS = Object.freeze(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
 export const lastLives = (seated) => (seated <= 4 ? 4 : 3);
-const roundsLast = (seated) => Object.freeze([round('Last Ticket', lastLives(seated), MAGAZINE, 0)]);
+const roundsLast = (seated) => Object.freeze([round('Last Ticket', lastLives(seated), 0)]);
 
 const mode = (id, order, teams, bestOf) =>
   Object.freeze({
@@ -147,7 +149,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
   reset(firstRound);
 
   function reload(events) {
-    const size = rounds[state.round].load;
+    const size = MIN_LOAD + int(MAGAZINE - MIN_LOAD + 1);
     const counts = [];
     for (let k = 1; k < size; k++) if (k / size >= 0.33 && k / size <= 0.56) counts.push(k);
     const live = counts[int(counts.length)];
@@ -198,7 +200,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     if (state.shellIndex >= state.loadSize) {
       reload(events);
       for (const s of seats) if (alive(s)) gainFare(s, 1, events);
-    } else if (state.shellIndex === TROLLEY_AT) {
+    } else if (state.shellIndex === trolleyAt(state.loadSize)) {
       fillRack();
       events.push({ type: 'restock', rack: [...state.rack] });
       for (const s of seats) if (alive(s)) gainFare(s, 1, events);

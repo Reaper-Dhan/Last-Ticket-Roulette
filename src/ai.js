@@ -3,9 +3,9 @@
 
 /** Skill per mode and round, 0..1, tuned by simulation (test/sim.test.js). */
 export const ROUND_SKILL = Object.freeze({
-  solo: Object.freeze([0.12, 0.42, 0.52]),
+  solo: Object.freeze([0.35, 0.48, 0.56]),
   duel: Object.freeze([0.7, 0.7, 0.7]),
-  coop: Object.freeze([0.44, 0.62, 0.65]),
+  coop: Object.freeze([0.51, 0.68, 0.73]),
   last: Object.freeze([0.15]),
 });
 
