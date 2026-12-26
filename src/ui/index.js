@@ -41,7 +41,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     <p class="splash" data-splash aria-hidden="true"><b></b><span></span></p>
     <div class="prompt">
       <div class="hint panel" data-hint hidden><p></p><button type="button" data-cmd="skip">Got it, no more tips</button></div>
-      <p class="spectate" data-spectate hidden role="status">You are out. Watching the rest.</p>
+      <div class="spectate" data-spectate hidden><p role="status">You are out. Watching the rest.</p><button type="button" data-cmd="ahead">Skip to the end</button></div>
       <p class="turn" data-turn></p>
       <button type="button" class="self" data-target="" data-self aria-keyshortcuts="S">${ICON.aim}<span><b></b><small></small></span><kbd>S</kbd></button>
     </div>
@@ -77,7 +77,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   let guiding = false;
   const seenHints = new Set();
   let lastFire = null;
-  let lastDamage = 1;
+  let skipping = false;
+  let clockAt = 0; // when the present turn runs out, online
+  let warned = false;
   let outs = []; // seats in the order they ran out of tickets
 
   const screens = createScreens(root, {
@@ -253,6 +255,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     if (table.offline?.[seat]) tags.push(['bad', 'Reconnecting']);
     if (s.badge?.[seat]) tags.push(['good', 'Shielded']);
     if (s.silenced?.[seat]) tags.push(['bad', 'No items']);
+    if (n > 0 && s.nerve?.[seat]) tags.push(['hot', `Hits for ${1 + s.nerve[seat]}`]);
     return { n, max: Math.max(n, s.maxLives?.[seat] ?? n), tags, active: s.turn === seat && s.phase === 'play' };
   }
   const tagHtml = (tags) => tags.map(([k, t]) => `<em class="${k}">${t}</em>`).join('');
@@ -307,6 +310,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function anchor(points, busy) {
     hud.classList.toggle('shooting', !!busy);
     const W = innerWidth;
+    const upright = W <= 700 && innerHeight >= W; // the strip across the top, as in style.css
     ammoBox ||= q('.ammo').getBoundingClientRect();
     if (listed()) return; // the plates stand in rows instead
     const at = [];
@@ -316,8 +320,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       const w = (b._w ||= b.offsetWidth) + 12;
       const h = (b._h ||= b.offsetHeight);
       const top = p.side ? p.y - h / 2 : p.y - h;
-      const min = top < ammoBox.bottom + 6 && W > 700 ? ammoBox.right + 8 : 6;
-      const max = W - w + 6 - (top < 66 && W > 700 ? 112 : 0); // clear of the corner buttons
+      const min = top < ammoBox.bottom + 6 && !upright ? ammoBox.right + 8 : 6;
+      const max = W - w + 6 - (top < 66 && !upright ? 112 : 0); // clear of the corner buttons
       const fit = (x) => Math.max(6, Math.min(max, Math.max(min, x)));
       at.push({ b, p, w, h, top, fit, left: fit(p.side ? p.x : p.x - w / 2 + 6) });
     }
@@ -355,7 +359,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function rows() {
     const on = plates.size > 3 && (innerWidth < (plates.size > 5 ? 1240 : 1000) || innerHeight < 600);
     hud.classList.toggle('crowd', plates.size > 4);
-    if (on) hud.style.setProperty('--under', `${Math.round(q('.ammo').getBoundingClientRect().bottom + 5)}px`);
+    if (on) hud.style.setProperty('--under', `${Math.round(Math.max(q('.ammo').getBoundingClientRect().bottom, q('.corner').getBoundingClientRect().bottom) + 5)}px`);
     if (on === listed()) return;
     hud.classList.toggle('rows', on);
     for (const b of plates.values()) { b.style.transform = b._at = ''; b.classList.remove('side'); b._side = false; }
@@ -384,7 +388,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     b.hidden = !can;
     b.classList.toggle('armed', armed === table.seat);
     q('b', b).textContent = armed === table.seat ? 'Confirm: shoot yourself' : 'Shoot yourself';
-    q('small', b).textContent = 'If it is blank: +1 coin and you go again';
+    q('small', b).textContent = (disp?.damage ?? 1) < 3 ? 'You keep the gun. Blank: your next hit takes 1 more' : 'You keep the gun. Your hits are as hard as they get';
   }
 
   function render() {
@@ -404,10 +408,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     }).join('');
     const damage = (s.damage ?? 1) + (s.coal ? 1 : 0);
     const dmg = q('[data-damage]');
-    const toGo = 3 - (s.heat % 3);
     dmg.innerHTML = `<b>−${damage}</b> per hit`;
     dmg.classList.toggle('hot', damage > 1);
-    dmg.title = (s.damage ?? 1) >= 3 ? 'The barrel is as hot as it gets' : `${plural(toGo, 'more blank')} and live shells hit harder`;
+    dmg.title = (s.damage ?? 1) >= 3 ? 'As hard as it gets' : 'Every blank fired at yourself makes your next hit take 1 more life';
     const assist = q('[data-assist]');
     assist.hidden = !settings.assist || !s.loadSize;
     if (!assist.hidden) {
@@ -426,6 +429,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     selfButton();
     const out = last && s.lives[table.seat] <= 0;
     q('[data-spectate]').hidden = !(out && s.phase === 'play');
+    q('[data-cmd="ahead"]').hidden = table.online || skipping;
     hud.classList.toggle('my-turn', myTurn());
     const turn = q('[data-turn]');
     turn.classList.toggle('me', myTurn());
@@ -450,6 +454,20 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     q('.group.case').classList.toggle('none', !bag.length);
     q('[data-emotes]').hidden = !table.online;
   }
+
+  // The last seconds of a turn are counted down beside the words that say whose it is.
+  function tick() {
+    const left = clockAt && disp?.phase === 'play' ? Math.max(0, Math.ceil((clockAt - Date.now()) / 1000)) : Infinity;
+    const box = q('[data-turn]');
+    const text = left <= 20 ? `0:${String(left).padStart(2, '0')}` : '';
+    if ((box.dataset.left ?? '') !== text) {
+      if (text) box.dataset.left = text;
+      else delete box.dataset.left;
+    }
+    box.classList.toggle('hurry', left <= 10 && myTurn());
+    if (left <= 10 && left > 0 && !warned && myTurn()) { warned = true; notice('Ten seconds left for your move.'); on.click(); }
+  }
+  setInterval(tick, 250);
 
   // ---------- words ----------
   function say(key) {
@@ -486,9 +504,10 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function contextHint() {
     const s = disp;
     if (!guiding || !s || !myTurn()) return;
-    if (hint('first', 'More live shells left than blanks? Shoot someone else. More blanks? Shoot yourself: a blank pays 1 coin and you go again.')) return;
+    if (hint('first', 'More live shells left than blanks? Shoot someone else. More blanks? Shoot yourself: you keep the gun, and a blank makes your next hit stronger.')) return;
     if (partner() && hint('mate', 'You and your partner win or lose together. You can hand them your items.')) return;
-    if (s.damage > 1 && hint('heat', 'The barrel is hot from blanks. A live shell now hits harder.')) return;
+    if (s.damage > 1 && hint('nerve', `You held your nerve. Your next hit on someone else takes ${s.damage} lives, whenever it lands.`)) return;
+    if (s.lives?.[table.seat] === 1 && hint('low', 'One life left: a live shell fired at yourself would put you out.')) return;
     if (s.bag?.[table.seat]?.length && hint('use', 'Use your items before you shoot. Using one does not end your turn.')) return;
     if (s.rack?.some((id) => id && items[id]?.cost <= s.fare[table.seat])) hint('buy', 'You have enough coins to buy something from the shop. Hover or hold an item to read what it does.');
     else q('[data-hint]').hidden = true;
@@ -534,11 +553,10 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         if (view.seats) s.seats = [...view.seats];
         const max = typeof e.lives === 'object' ? { ...e.lives } : view.maxLives;
         Object.assign(s, {
-          round: e.round, phase: 'play', lives: { ...max }, maxLives: max, heat: 0, damage: 1, coal: false, known: [], loadSize: 0, shellIndex: 0, liveLeft: 0, blankLeft: 0,
+          round: e.round, phase: 'play', lives: { ...max }, maxLives: max, nerve: {}, damage: 1, coal: false, known: [], loadSize: 0, shellIndex: 0, liveLeft: 0, blankLeft: 0,
           bag: Object.fromEntries(seats().map((id) => [id, []])), badge: {}, silenced: {}, rack: [null, null, null, null],
           fare: Object.fromEntries(seats().map((id) => [id, 2])),
         });
-        lastDamage = 1;
         outs = [];
         clearFeed();
         render();
@@ -558,6 +576,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         break;
       case 'turnStart':
         s.turn = e.seat;
+        s.damage = e.damage ?? 1;
         s.silenced[e.seat] = !!e.blocked;
         if (!mine(e.seat)) { notice(`${nameOf(e.seat)} takes the gun.`); pause = 450; }
         break;
@@ -633,7 +652,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         s.coal = false;
         const at = e.target === e.by ? (mine(e.by) ? 'yourself' : e.by === 'con' ? 'himself' : 'their own seat') : obj(e.target);
         notice(`${verb(e.by, 'fire', 'fires')} at ${at}: ${e.kind.toUpperCase()}.`, e.kind);
-        if (e.kind === 'blank') splash('blank', 'Blank', e.by === e.target ? (mine(e.by) ? '+1 coin. You go again.' : `${nameOf(e.by)} goes again.`) : `${nameOf(e.target)} ${mine(e.target) ? 'are' : 'is'} safe.`);
+        if (e.kind === 'blank') splash('blank', 'Blank', e.by === e.target ? (mine(e.by) ? 'You keep the gun, and your nerve.' : `${nameOf(e.by)} keeps the gun.`) : `${nameOf(e.target)} ${mine(e.target) ? 'are' : 'is'} safe.`);
         // never leave the line from an earlier shot standing over this one
         if (e.kind === 'blank') say(e.by === e.target ? (e.by === 'con' ? 'conClick' : 'selfClick') : 'click');
         else q('[data-caption]').textContent = '';
@@ -657,13 +676,19 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         break;
       }
       case 'out': s.lives[e.seat] = 0; outs.push(e.seat); notice(e.left ? `${nameOf(e.seat)} left the train, and is out.` : `${verb(e.seat, 'are', 'is')} out.`); if (e.seat !== 'con') say('out'); pause = 800; break;
-      case 'heat':
-        s.heat = e.heat;
-        s.damage = e.damage;
-        if (e.damage > lastDamage) say('heat');
-        lastDamage = e.damage;
-        pause = 0;
+      case 'nerve': {
+        const rose = e.nerve > (s.nerve[e.seat] ?? 0);
+        const broken = !rose && e.seat !== s.turn;
+        s.nerve[e.seat] = e.nerve;
+        if (e.seat === s.turn) s.damage = e.damage;
+        if (rose) {
+          notice(`${verb(e.seat, 'hold your', 'holds their')} nerve: the next hit takes ${e.damage}.`);
+          if (Math.random() < 0.5) say('nerve');
+        } else if (broken) notice(`${verb(e.seat, 'lose your', 'loses their')} nerve.`);
+        pause = rose || broken ? 450 : 0;
         break;
+      }
+      case 'pass': notice(`${verb(e.seat, 'run', 'runs')} out of time. The gun moves on.`); pause = 500; break;
       case 'roundEnd': {
         s.phase = 'roundOver';
         const won = e.winner === teamOf(table.seat);
@@ -693,6 +718,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     on.click();
     if (cmd === 'rules') screens.rules();
     else if (cmd === 'pause') screens.pause(table.online, table.mode);
+    else if (cmd === 'ahead') { skipping = true; render(); on.skip(); }
     else if (cmd === 'skip') { setGuiding(false); on.skipGuide(); }
     return undefined;
   });
@@ -729,6 +755,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     },
     setTable(next) {
       table = { offline: {}, ...next };
+      skipping = false;
       outs = [];
       document.documentElement.classList.toggle('four', table.mode === 'last');
       document.documentElement.classList.toggle('crowd', others().length > 3);
@@ -748,10 +775,13 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         disp.bag ??= {};
         disp.badge ??= {};
         disp.silenced ??= {};
+        disp.nerve ??= {};
       }
       if (nextLegal !== undefined) legal = nextLegal;
       render();
     },
+    /** Online: when the present turn runs out (0 for never). */
+    clock(at) { clockAt = at || 0; warned = false; tick(); },
     get view() { return disp; },
     get caption() { return q('[data-caption]').textContent; },
     show(value) {

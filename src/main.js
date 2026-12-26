@@ -3,6 +3,7 @@ import { PROLOGUE, CHAPTERS, CHOICES, EPILOGUES, DEFEATS, DUEL_END, LAST_END } f
 import { createUI, EMOTES } from './ui/index.js';
 import { load, save, prefersReducedMotion } from './ui/store.js';
 import { itemTable } from './ui/items.js';
+import { DAILY_RIVALS, dailyDone, dailySeed, dayOf, result, stamp, watch } from './ui/record.js';
 import { createLocalSession, createNetSession, hasSavedSeat } from './ui/session.js';
 
 // glob keeps a missing or broken module from taking the whole page down
@@ -68,6 +69,9 @@ async function boot() {
   let guided = false;
   let endPending = false;
   let sceneSeats = null;
+  let gone = ''; // why the room closed after the last shot
+  let earned = []; // stamps to announce at the next ending
+  let daily = null; // the day of the daily ticket being played
   let onShot = null; // waiting for the trigger to be pulled
 
   const sfx = (name, opts) => attempt(() => audio?.play(name, opts));
@@ -122,8 +126,11 @@ async function boot() {
       reducedMotion,
       online: () => !!session?.online,
       mode: () => session?.mode,
-      expectCrowd: () => attempt(() => scene?.expectCrowd?.()),
+      expect,
       lastSolo: startLast,
+      daily: startDaily,
+      skip: () => session?.skip?.(),
+      kick: (seat) => session?.kick?.(seat),
       begin: () => session?.begin?.(),
       rematch: () => advance('rematch'),
       action: (action) => perform(action),
@@ -147,7 +154,7 @@ async function boot() {
         resume.splice(0).forEach((r) => r());
       },
       changed: () => queueMicrotask(() => { refreshReady(); showEnding(); }),
-      skipGuide() { settings.guided = true; guided = false; save(settings); },
+      skipGuide: endGuide,
       setting(key, value) {
         settings[key] = value;
         save(settings);
@@ -160,6 +167,18 @@ async function boot() {
     },
   });
   const { screens } = ui;
+  /** Tips stop for good after one whole game, or when they are waved away. */
+  function endGuide() {
+    if (!guided) return;
+    guided = false;
+    settings.guided = true;
+    save(settings);
+    ui.setGuiding(false);
+  }
+  /** A table for `n` may be next: fetch the people who would sit at it. */
+  function expect(mode, n) {
+    attempt(() => scene?.expect?.(mode, ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].slice(0, n)));
+  }
 
   const failed = (heading, body) => {
     ui.show(false);
@@ -196,7 +215,17 @@ async function boot() {
     });
     built = wanted;
     applyMotion();
+    if (from) return;
+    canvas.addEventListener('webglcontextlost', ({ target }) => {
+      if (target !== canvas || !scene || building) return; // one we threw away ourselves
+      console.warn('The graphics context was lost; building the scene again.');
+      if (++losses > 1) settings.quality = 'low'; // too much for this device
+      ui.net('The graphics stopped. Bringing them back…');
+      built = '';
+      setTimeout(() => rebuildScene()?.then(() => ui.net('')), 600);
+    });
   }
+  let losses = 0;
   let building = null;
   /** Swap the scene for one with the present look. One at a time: a choice made meanwhile is built next. */
   function rebuildScene() {
@@ -283,7 +312,7 @@ async function boot() {
     for (;;) {
       while (queue.length) {
         await gate();
-        if (queue[0]?.events.some((e) => e.type === 'roundStart' && e.round === 0)) { nextTheme(); themePlayed = true; }
+        if (queue[0]?.events.some((e) => e.type === 'roundStart' && (e.round === 0 || queue[0].fresh))) { nextTheme(); themePlayed = true; }
         await building; // nothing is played to a scene that is about to go
         if (mine !== epoch) return;
         const batch = queue.shift();
@@ -298,8 +327,9 @@ async function boot() {
     settle();
   }
 
-  async function playBatch({ events, view, legal: nextLegal, fresh }, mine) {
+  async function playBatch({ events, view, legal: nextLegal, fresh, quick: hurry }, mine) {
     const first = !ui.view;
+    earned.push(...watch(settings.record, events, session.seat));
     // a rejoin arrives as a view with nothing to play
     if (first || !events.length) {
       ui.sync(view, nextLegal);
@@ -309,7 +339,7 @@ async function boot() {
       endPending = false;
       if (screens.name === 'ending') { screens.hide(); setMode('play'); }
       // far behind (hidden tab, slow machine): record what happened without animating it
-      const quick = queue.length >= 2 || document.hidden;
+      const quick = hurry || queue.length >= 2 || document.hidden;
       for (const e of events) {
         await gate();
         if (mine !== epoch) return;
@@ -343,11 +373,28 @@ async function boot() {
   }
 
   function finishLast(view) {
-    const won = view.winnerSeat === session.seat;
+    const { seat } = session;
+    const won = view.winnerSeat === seat;
+    endGuide();
+    earned.push(...result(settings.record, { mode: 'last', won, lives: view.lives[seat], maxLives: view.maxLives[seat], seats: view.seats.length }));
+    let counted = false;
+    const standings = ui.standings(view.winnerSeat);
+    if (daily) {
+      const today = dailyDone(settings.record, daily, { place: standings.indexOf('You') + 1, lives: view.lives[seat] });
+      counted = today.counted;
+      earned.push(...today.got);
+    }
+    save(settings);
     attempt(() => scene?.setInteractive(false));
     setMode(won ? 'win' : 'lose');
     const { title: heading, ...tale } = won ? LAST_END.won : LAST_END.lost;
-    screens.ending({ heading, tale, standings: ui.standings(view.winnerSeat), cmd: 'rematch', go: 'Rematch' });
+    end({ heading, tale, standings, ...(counted ? { share: true } : daily ? { cmd: 'dailygo', go: 'Practise again' } : { cmd: 'rematch', go: 'Rematch' }) });
+  }
+
+  /** The ending screen, with the stamps earned on the way, and why there is no rematch if the room is gone. */
+  function end(what) {
+    screens.ending({ ...what, stamps: earned.splice(0) });
+    if (gone) screens.rematchState(gone, true);
   }
 
   function finish(view) {
@@ -359,11 +406,11 @@ async function boot() {
     const duel = session.mode === 'duel';
     const section = (engine.ROUNDS ?? FALLBACK_ROUNDS)[view.round]?.name ?? '';
     if (!duel) settings.best = Math.max(settings.best, won ? view.round + 1 : view.round);
-    if (guided) {
-      guided = false;
-      settings.guided = true;
-      ui.setGuiding(false);
+    if (session.mode === 'solo') settings.run = won ? (final ? 0 : view.round + 1) : view.round; // where the story goes on
+    if (final || view.phase === 'lost') {
+      earned.push(...result(settings.record, { mode: session.mode, won, lives: view.lives[session.seat], maxLives: view.maxLives[session.seat] }));
     }
+    endGuide();
     save(settings);
     attempt(() => scene?.setInteractive(false));
     setMode(final || view.phase === 'lost' ? (won ? 'win' : 'lose') : 'play');
@@ -376,34 +423,35 @@ async function boot() {
       save(settings);
     }
     if (chapter && final) return screens.choice(chapter, CHOICES, epilogue);
-    let end;
+    let what;
     if (view.phase === 'roundOver' && chapter) {
-      end = { heading: chapter.title, tale: chapter, cmd: 'next', go: 'Next section' };
+      what = { heading: chapter.title, tale: chapter, cmd: 'next', go: 'Next section' };
     } else if (view.phase === 'roundOver') {
-      end = {
+      what = {
         heading: duel ? (won ? `${section} is yours` : `${section} goes to your rival`) : `${section} is behind you`,
         body: `The train runs on.${score}`,
         cmd: 'next',
         go: 'Next section',
       };
     } else if (view.phase === 'lost') {
-      end = { heading: `Stopped at ${section}`, body: DEFEATS[view.round] ?? DEFEATS[0], cmd: 'retry', go: 'Run this section again' };
+      what = { heading: `Stopped at ${section}`, body: DEFEATS[view.round] ?? DEFEATS[0], cmd: 'retry', go: 'Run this section again' };
     } else if (duel) {
-      end = { heading: won ? 'You keep your seat' : 'Your rival keeps their seat', body: `${won ? DUEL_END.won : DUEL_END.lost}${score}`, cmd: 'rematch', go: 'Rematch' };
+      what = { heading: won ? 'You keep your seat' : 'Your rival keeps their seat', body: `${won ? DUEL_END.won : DUEL_END.lost}${score}`, cmd: 'rematch', go: 'Rematch' };
     } else {
-      end = { heading: 'The end of the line', body: 'The Conductor has your seat now.', cmd: session.online ? null : 'again', go: 'Board again' };
+      what = { heading: 'The end of the line', body: 'The Conductor has your seat now.', cmd: session.online ? null : 'again', go: 'Board again' };
     }
-    screens.ending({ ...end, quote: settings.captions ? ui.caption.replace(/[“”]/g, '') : '' });
+    end({ ...what, quote: settings.captions ? ui.caption.replace(/[“”]/g, '') : '' });
   }
 
   function epilogue(id) {
     settings[id === 'red' ? 'endRed' : 'endDoor'] = true;
     settings.prologue = true;
+    if (settings.endRed && settings.endDoor) earned.push(...stamp(settings.record, 'answers'));
     save(settings);
     // red: his lamp finally shows stop. green: nothing has changed for him.
     attempt(() => scene?.setLamp?.(id === 'red' ? 'angry' : 'calm'));
     const { title: heading, ...tale } = EPILOGUES[id];
-    screens.ending({ heading, tale, cmd: session && !session.online ? 'again' : null, go: 'Board again' });
+    end({ heading, tale, cmd: session?.online ? 'rematch' : 'again', go: session?.online ? 'Play again together' : 'Board again' });
   }
 
   function refuse(reason) {
@@ -457,6 +505,10 @@ async function boot() {
     ui.sync(null, null);
     ui.clearFeed();
     ui.net('');
+    ui.clock(0);
+    gone = '';
+    earned = [];
+    daily = null;
   }
 
   function seatTable() {
@@ -470,23 +522,28 @@ async function boot() {
   }
 
   function startSolo() {
-    if (settings.prologue) return boardSolo();
+    const { name } = (engine.ROUNDS ?? FALLBACK_ROUNDS)[settings.run] ?? {};
+    if (settings.run > 0 && name) return screens.resume(name, settings.run + 1, (go) => boardLocal('solo', { round: go ? settings.run : 0 }));
+    if (settings.prologue) return boardLocal('solo');
     screens.story(PROLOGUE, () => {
       settings.prologue = true;
       save(settings);
-      boardSolo();
+      boardLocal('solo');
     }, { last: 'Sit down' });
   }
-
-  function boardSolo() { boardLocal('solo'); }
   function startLast() { boardLocal('last'); }
+  function startDaily() {
+    const day = dayOf();
+    boardLocal('last', { rivals: DAILY_RIVALS, seed: dailySeed(day), fixed: true });
+    daily = day;
+  }
 
-  function boardLocal(mode) {
+  function boardLocal(mode, more = {}) {
     abandon();
     session?.leave();
     const seed = seedParam ?? Math.floor(Math.random() * 2 ** 31);
     try {
-      session = createLocalSession({ engine, ai, mode, rivals: settings.rivals, seed, speed, emit });
+      session = createLocalSession({ engine, ai, mode, rivals: settings.rivals, seed, speed, emit, ...more });
       guided = !settings.guided;
       ui.setGuiding(guided);
       seatTable();
@@ -505,6 +562,7 @@ async function boot() {
     abandon();
     seated = false;
     everJoined = false;
+    let room = null; // the waiting room, until the game starts
     const created = createNetSession({
       net: netModule,
       emit(batch) {
@@ -518,6 +576,7 @@ async function boot() {
         }
         else if (String(batch.view.seats) !== String(sceneSeats?.seats)) seatTable(); // a rematch without those who left
         emit(batch);
+        ui.clock(created.clockAt);
       },
       hooks: {
         rooms(mode, list) {
@@ -541,13 +600,18 @@ async function boot() {
             }
             return;
           }
-          if (info.mode === 'last' || info.players.length < 2) screens.waiting(info);
+          room = info;
+          expect(info.mode, info.players.length + (info.ai ?? 0));
+          if (info.mode === 'last' || info.players.length < 2 || info.players.some((p) => !p.connected)) screens.waiting(info);
           else screens.lobbyBusy('Boarding…');
         },
         peer(seat, connected) {
           const name = created.names[seat] ?? 'Your partner';
           ui.peer(seat, connected);
-          if (!seated) return;
+          if (!seated) {
+            if (room && screens.name === 'waiting') screens.waiting(room = { ...room, players: created.players });
+            return;
+          }
           ui.notice(connected ? `${name} is back.` : `${name} lost the connection.`);
           const held = created.mode === 'last' ? `Their turn ${created.ai ? 'is played by an AI' : 'is skipped'} after 12 seconds; the seat is theirs for 60.` : 'Their seat is held for 60 seconds.';
           ui.net(connected ? '' : `${name} is reconnecting. ${held}`);
@@ -584,8 +648,9 @@ async function boot() {
         closed(reason) {
           if (session !== created) return;
           // the other player leaving after the last shot must not wipe the ending
-          if (['won', 'over'].includes(ui.view?.phase)) {
-            screens.rematchState(reason || 'The room was closed.', true);
+          if (['won', 'over'].includes(created.view?.phase)) {
+            gone = reason || 'The room was closed.'; // the last shot may still be playing
+            screens.rematchState(gone, true);
             return;
           }
           session = null;
@@ -698,13 +763,19 @@ async function boot() {
     session = netSession();
     screens.title();
     screens.message('Finding your seat', 'Reconnecting to your compartment…');
-  } else if (!settings.noticed) {
-    screens.contentNote(() => {
-      settings.noticed = true;
-      save(settings);
-      screens.title();
-    });
-  } else screens.title();
+  } else {
+    const code = params.get('room')?.toUpperCase();
+    if (code) history.replaceState(null, '', location.pathname); // the invitation is used once
+    const begin = () => (/^[A-Z]{4}$/.test(code ?? '') ? screens.invited(code) : screens.title());
+    if (settings.noticed) begin();
+    else {
+      screens.contentNote(() => {
+        settings.noticed = true;
+        save(settings);
+        begin();
+      });
+    }
+  }
 
   if (params.has('debug')) {
     window.__h6 = {

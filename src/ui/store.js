@@ -1,3 +1,5 @@
+import { recordOf } from './record.js';
+
 const KEY = 'hollow-six:v1';
 
 export const DEFAULTS = {
@@ -5,14 +7,15 @@ export const DEFAULTS = {
   quality: 'high', reducedMotion: null, captions: true, assist: true, confirm3d: true, blood: true,
   noticed: false, guided: false, name: '', best: 0, rivals: 3, look: 'random',
   prologue: false, chapters: 0, endRed: false, endDoor: false,
+  run: 0, // the part the solo story goes on from
 };
 
 export function load() {
+  let saved = {};
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
-  } catch {
-    return { ...DEFAULTS };
-  }
+    saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+  } catch { /* no storage, or nonsense in it */ }
+  return { ...DEFAULTS, ...saved, record: recordOf(saved?.record) };
 }
 
 export function save(settings) {

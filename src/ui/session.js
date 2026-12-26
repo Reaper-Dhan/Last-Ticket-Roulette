@@ -6,17 +6,33 @@ import { PASSENGERS } from './story.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const copy = (x) => JSON.parse(JSON.stringify(x));
 
-/** Engine in the browser: you are p1, every other seat plays itself. */
-export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, seed, speed = 1, emit }) {
+/** Engine in the browser: you are p1, every other seat plays itself. With `fixed`, the seed decides their choices too. */
+export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, round = 0, seed, fixed = false, speed = 1, emit }) {
+  const rng = fixed ? engine.randomFrom(`${seed}, the rivals`) : Math.random;
   const names = mode === 'last' ? { ...PASSENGERS, p1: 'You' } : { p1: 'You', con: 'the Conductor' };
   const seats = mode === 'last' ? Object.keys(PASSENGERS).slice(0, rivals + 1) : undefined; // you and the AI passengers
-  const game = engine.createGame({ mode, seed, round: 0, names, seats });
+  const game = engine.createGame({ mode, seed, round, names, seats });
   const seat = 'p1';
   let left = false;
+  let mover = null; // the AI seat that has already done something this turn
 
-  const send = (events, fresh = false) => {
-    emit({ events: game.eventsFor(seat, events), view: copy(game.view(seat)), legal: game.legal(seat), fresh });
+  const send = (events, more = {}) => {
+    emit({ events: game.eventsFor(seat, events), view: copy(game.view(seat)), legal: game.legal(seat), ...more });
   };
+  const aiTurn = () => !left && game.state.phase === 'play' && game.state.turn !== seat;
+  /** One action by the AI seat whose turn it is. */
+  function aiMove() {
+    const who = game.state.turn;
+    const legal = game.legal(who);
+    try {
+      const table = ai?.ROUND_SKILL?.[mode];
+      const skill = table?.[game.state.round] ?? table?.[0];
+      return game.act(who, ai.chooseAction(game.view(who), legal, { seat: who, skill, rng }));
+    } catch (err) {
+      console.warn(err); // any plain shot, so the table never freezes
+      return game.act(who, legal.find((a) => a.type === 'shoot' && a.target !== who) ?? legal[0]);
+    }
+  }
 
   return {
     online: false,
@@ -25,31 +41,34 @@ export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, seed
     names,
     bots: mode === 'last' ? seats.slice(1) : ['con'],
     get view() { return game.view(seat); },
-    start: () => send(game.start(), true),
+    start: () => send(game.start(), { fresh: true }),
     act(action) { send(game.act(seat, action)); },
     next: () => send(game.nextRound()),
     retry: () => send(game.retryRound()),
     rematch: () => send(game.rematch()),
     emote() {},
     leave() { left = true; },
-    aiTurn: () => !left && game.state.phase === 'play' && game.state.turn !== seat,
+    aiTurn,
+    playAI() {
+      const who = game.state.turn;
+      const events = aiMove();
+      mover = events.some((e) => e.type === 'turnStart') ? null : who;
+      send(events);
+    },
+    /** You are out: play the rest at once. False if there is nothing to skip. */
+    skip() {
+      if (!aiTurn() || game.state.lives[seat] > 0) return false;
+      const events = [];
+      while (aiTurn()) events.push(...aiMove());
+      send(events, { quick: true });
+      return true;
+    },
     /** An AI seat takes one action. `gate` resolves when the game is not paused. */
     async drive(gate) {
-      await sleep((600 + Math.random() * 600) * speed);
+      // a pause to think, once a turn
+      await sleep((mover === game.state.turn ? 250 + Math.random() * 300 : 600 + Math.random() * 600) * speed);
       await gate();
-      if (!this.aiTurn()) return;
-      const who = game.state.turn;
-      const legal = game.legal(who);
-      let events;
-      try {
-        const table = ai?.ROUND_SKILL?.[mode];
-        const skill = table?.[game.state.round] ?? table?.[0];
-        events = game.act(who, ai.chooseAction(game.view(who), legal, { seat: who, skill, rng: Math.random }));
-      } catch (err) {
-        console.warn(err); // any plain shot, so the table never freezes
-        events = game.act(who, legal.find((a) => a.type === 'shoot' && a.target !== who) ?? legal[0]);
-      }
-      send(events);
+      if (aiTurn()) this.playAI();
     },
   };
 }
@@ -91,6 +110,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     browse(mode) { net.browse(mode); },
     create(mode, name, open) { net.create(mode, name, open); },
     listing(open) { net.listing(open); },
+    kick(seat) { net.kick(seat); },
     fill(ai) { net.fill(ai); },
     lives(n) { net.lives(n); },
     join(code, name) { net.join(code, name); },
@@ -123,13 +143,14 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     Object.assign(session, { mode: m.mode, seat: m.seat, players: m.players, ai: m.ai });
     session.names = { con: 'The Conductor', ...Object.fromEntries(m.players.map((p) => [p.seat, p.name])) };
     session.bots = m.players.filter((p) => p.bot).map((p) => p.seat);
-    hooks.room({ code: m.code, mode: m.mode, seat: m.seat, players: m.players, host: m.host, max: m.max, public: m.public, ai: m.ai, lives: m.lives });
+    hooks.room({ code: m.code, mode: m.mode, seat: m.seat, players: m.players, host: m.host, max: m.max, public: m.public, ai: m.ai, lives: m.lives, departAt: m.departs ? Date.now() + m.departs : 0 });
   });
   on('rooms', (m) => hooks.rooms(m.mode, m.rooms ?? []));
   // 'start' is always followed by 'events', which carries the same view plus what happened
   on('events', (m) => {
     session.view = m.view;
     session.pending = false;
+    session.clockAt = m.clock ? Date.now() + m.clock : 0; // when the present turn runs out
     emit({ events: m.events, view: m.view, legal: m.legal });
   });
   on('peer', (m) => {
