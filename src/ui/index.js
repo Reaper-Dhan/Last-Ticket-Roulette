@@ -551,7 +551,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         break;
       case 'restock':
         s.rack = [...e.rack];
-        notice('Six shells gone. The shop is restocked.');
+        notice('Halfway through the load. The shop is restocked.');
         pause = 500;
         break;
       case 'turnStart':
