@@ -33,7 +33,7 @@ export function connect({
 } = {}) {
   const address = url ?? defaultUrl();
   const listeners = new Map();
-  const state = { status: 'connecting', code: null, seat: null, mode: null, players: [], host: null, max: 0, public: false, ai: 0, ready: [], view: null, legal: [], seq: 0 };
+  const state = { status: 'connecting', code: null, seat: null, mode: null, players: [], host: null, max: 0, public: false, ai: 0, lives: 0, ready: [], view: null, legal: [], seq: 0 };
   let session = null; // { code, token }
   let wanted = null; // a create/join waiting for the socket
   let browsing = null; // the mode whose public rooms are being read
@@ -75,7 +75,7 @@ export function connect({
 
   function forgetRoom() {
     remember(null);
-    Object.assign(state, { code: null, seat: null, mode: null, players: [], host: null, max: 0, public: false, ai: 0, ready: [], view: null, legal: [], seq: 0 });
+    Object.assign(state, { code: null, seat: null, mode: null, players: [], host: null, max: 0, public: false, ai: 0, lives: 0, ready: [], view: null, legal: [], seq: 0 });
   }
 
   const isOpen = () => socket?.readyState === 1;
@@ -94,7 +94,7 @@ export function connect({
       case 'room':
         wanted = browsing = null;
         remember({ code: message.code, token: message.token });
-        Object.assign(state, { code: message.code, seat: message.seat, mode: message.mode, players: message.players, host: message.host, max: message.max, public: message.public, ai: message.ai ?? 0 });
+        Object.assign(state, { code: message.code, seat: message.seat, mode: message.mode, players: message.players, host: message.host, max: message.max, public: message.public, ai: message.ai ?? 0, lives: message.lives ?? 0 });
         break;
       case 'start':
         state.view = message.view;
@@ -198,6 +198,7 @@ export function connect({
     },
     create(mode, name, open = false) { enter({ t: 'create', mode, name, public: open }); },
     fill(ai) { deliver({ t: 'fill', ai }); }, // host only, Last Ticket: how many AI passengers
+    lives(n) { deliver({ t: 'lives', lives: n }); }, // host only, private Last Ticket: lives for everyone
     listing(open) { deliver({ t: 'listing', public: open }); }, // host only, before the game
     join(code, name) { enter({ t: 'join', code: String(code).trim().toUpperCase(), name }); },
     act(action) { deliver({ t: 'act', action }); },

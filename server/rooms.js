@@ -33,10 +33,14 @@ export function createRooms({ engine, ai, send, limits, timing }) {
   const fail = (ws, message) => send(ws, { t: 'error', message });
   const seatOf = (ws) => (ws.ref ? { room: ws.ref.room, player: ws.ref.room.seats[ws.ref.seat] } : null);
 
+  // Last Ticket: what the host of a private room chose, or else what suits the size of the table
+  const livesIn = (room) => room.lives ?? engine.lastLives(room.game?.state.seats.length ?? seated(room).length + room.ai);
+
   function sendRoom(room, player) {
     send(player.ws, {
       t: 'room', code: room.code, token: player.token, seat: player.seat, mode: room.mode, players: players(room),
       host: room.host, max: SEATS[room.mode].length, public: room.public, ai: room.ai,
+      ...(room.mode === 'last' ? { lives: livesIn(room) } : {}),
     });
   }
 
@@ -165,7 +169,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     if (room.mode === 'coop') names.con = 'The Conductor';
     // Crypto-backed shuffles: a 32-bit seed could be brute-forced from the announced load and rack.
     room.game = engine.createGame({
-      mode: room.mode, names, rng: secureRandom, ...(room.mode === 'last' ? { seats: seated(room).map((p) => p.seat) } : {}),
+      mode: room.mode, names, rng: secureRandom, ...(room.mode === 'last' ? { seats: seated(room).map((p) => p.seat), lives: room.lives ?? undefined } : {}),
     });
     listChanged(room);
     const events = room.game.start();
@@ -217,7 +221,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       if ([...rooms.values()].filter((r) => r.ip === ws.ip).length >= limits.maxRoomsPerIp) {
         return fail(ws, 'Too many games open from this address.');
       }
-      const room = { code: newCode(), mode, public: open, ai: 0, ip: ws.ip, host: 'p1', seats: {}, game: null, seq: 0, readyAt: 0, aiTimer: null, covering: null, ready: new Set() };
+      const room = { code: newCode(), mode, public: open, ai: 0, lives: null, ip: ws.ip, host: 'p1', seats: {}, game: null, seq: 0, readyAt: 0, aiTimer: null, covering: null, ready: new Set() };
       touch(room);
       rooms.set(room.code, room);
       sendRoom(room, seatPlayer(room, 'p1', name, ws));
@@ -259,6 +263,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       room.public = true; // so that the change is told either way
       listChanged(room);
       room.public = open;
+      if (open) room.lives = null; // strangers get the usual game
       touch(room);
       announce(room);
     },
@@ -270,6 +275,18 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       const { room, player } = seat;
       if (player.seat !== room.host) return fail(ws, 'Only the host can change that.');
       room.ai = Math.min(wanted, SEATS.last.length - seated(room).length);
+      touch(room);
+      announce(room);
+    },
+
+    // The host of a private room says how many lives everyone gets.
+    lives(ws, { lives }) {
+      const seat = seatOf(ws);
+      if (seat?.room.mode !== 'last' || seat.room.game) return fail(ws, 'The train has already left.');
+      const { room, player } = seat;
+      if (player.seat !== room.host) return fail(ws, 'Only the host can change that.');
+      if (room.public) return fail(ws, 'Only a private room can change the lives.');
+      room.lives = lives;
       touch(room);
       announce(room);
     },

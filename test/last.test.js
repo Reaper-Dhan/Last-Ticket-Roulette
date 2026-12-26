@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, lastLives, LAST_SEATS, MODES } from '../src/engine.js';
+import { createGame, lastLives, LAST_SEATS, MAX_LIVES, MODES } from '../src/engine.js';
 import { chooseAction, ROUND_SKILL } from '../src/ai.js';
 import { lcg, shoot, give, use, types, rig } from './helpers.js';
 
@@ -204,4 +204,21 @@ test('an absent player: the turn goes by, or they are out for good', () => {
   const duel = createGame({ mode: 'duel', seed: 1 });
   duel.start();
   assert.deepEqual([duel.pass(duel.state.turn), duel.forfeit('p1')], [[], []], 'Last Ticket only');
+});
+
+test('the table can agree on one to eight lives, which a rematch keeps', () => {
+  for (const lives of [1, 5, MAX_LIVES]) {
+    const g = createGame({ mode: 'last', seed: 4, seats: ['p1', 'p2', 'p5'], lives });
+    g.start();
+    assert.deepEqual(g.view('p1').maxLives, { p1: lives, p2: lives, p5: lives });
+    for (let n = 0; g.state.phase === 'play' && n < 2000; n++) {
+      const seat = g.state.turn;
+      g.act(seat, g.legal(seat).find((a) => a.type === 'shoot' && a.target !== seat));
+    }
+    assert.equal(g.state.phase, 'over');
+    g.rematch();
+    assert.deepEqual(g.state.lives, { p1: lives, p2: lives, p5: lives });
+  }
+  for (const lives of [0, MAX_LIVES + 1, 2.5, '4', null]) assert.throws(() => createGame({ mode: 'last', lives }), /not allowed/);
+  assert.throws(() => createGame({ mode: 'solo', lives: 5 }), /not allowed/);
 });

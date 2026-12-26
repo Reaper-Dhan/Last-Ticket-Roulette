@@ -21,6 +21,7 @@ function lcg(seed) {
 function watched(seed) {
   const truth = { events: [], starts: 0, nexts: 0, retries: 0, game: null };
   return {
+    ...engine,
     truth,
     createGame(options) {
       const game = engine.createGame({ ...options, rng: undefined, seed }); // repeatable deals
@@ -441,7 +442,7 @@ test('malformed, oversized and flooding clients never take the server down', asy
   const ws = await rawSocket(t, app.url);
   const bad = [
     'nonsense', '[]', 'null', '7', '"ping"', '{}', '{"t":5}', '{"t":"__proto__"}', '{"t":"toString"}',
-    '{"t":"create","mode":"solo","name":"x"}', '{"t":"begin","seat":"p1"}', '{"t":"begin","fill":3}', '{"t":"rematch","ready":["p1"]}', '{"t":"create","mode":"duel","name":7}', '{"t":"create","mode":"duel","public":1}', '{"t":"rooms"}', '{"t":"rooms","mode":"solo"}', '{"t":"listing"}', '{"t":"fill"}', '{"t":"fill","ai":-1}', '{"t":"fill","ai":8}', '{"t":"fill","ai":1.5}', '{"t":"listing","public":"yes"}', '{"t":"join","code":"AB"}',
+    '{"t":"create","mode":"solo","name":"x"}', '{"t":"begin","seat":"p1"}', '{"t":"begin","fill":3}', '{"t":"lives","lives":0}', '{"t":"lives","lives":9}', '{"t":"lives","lives":2.5}', '{"t":"lives","lives":"4"}', '{"t":"rematch","ready":["p1"]}', '{"t":"create","mode":"duel","name":7}', '{"t":"create","mode":"duel","public":1}', '{"t":"rooms"}', '{"t":"rooms","mode":"solo"}', '{"t":"listing"}', '{"t":"fill"}', '{"t":"fill","ai":-1}', '{"t":"fill","ai":8}', '{"t":"fill","ai":1.5}', '{"t":"listing","public":"yes"}', '{"t":"join","code":"AB"}',
     '{"t":"rejoin","code":"ABCD","token":"short"}', '{"t":"act","action":null}', '{"t":"act","action":{"type":"win"}}',
     '{"t":"act","action":{"type":"buy","slot":"0"}}', '{"t":"ping","extra":1}', '{"t":"emote","id":{}}',
     Buffer.from('{"t":"ping"}'),
@@ -803,6 +804,34 @@ test('AI passengers come only when the host asks, and make way for people', asyn
   assert.match((await expect(host, 'error')).message, /already left/);
   const duel = await pair(t, app.url, 'duel');
   duel.a.net.fill(1);
+  assert.match((await expect(duel.a, 'error')).message, /already left/);
+});
+
+test('the host of a private room chooses the lives; a public room keeps the usual number', async (t) => {
+  const app = await server(t);
+  const { all: [host, guest] } = await table(t, app.url, 2, { begin: false });
+  assert.equal(host.net.state.lives, 4);
+  host.net.fill(3);
+  await expect(guest, 'room', (m) => m.ai === 3 && m.lives === 3); // five at the table
+  guest.net.lives(7);
+  assert.match((await expect(guest, 'error')).message, /Only the host/);
+  host.net.lives(6);
+  await expect(guest, 'room', (m) => m.lives === 6);
+  host.net.listing(true);
+  await expect(guest, 'room', (m) => m.public && m.lives === 3);
+  host.net.lives(6);
+  assert.match((await expect(host, 'error')).message, /private room/);
+  host.net.listing(false);
+  await expect(guest, 'room', (m) => !m.public && m.lives === 3);
+  host.net.lives(2);
+  await expect(guest, 'room', (m) => m.lives === 2);
+  host.net.begin();
+  const { view } = await expect(guest, 'start');
+  assert.deepEqual([Object.values(view.lives), Object.values(view.maxLives)], [[2, 2, 2, 2, 2], [2, 2, 2, 2, 2]]);
+  host.net.lives(5);
+  assert.match((await expect(host, 'error')).message, /already left/);
+  const duel = await pair(t, app.url, 'duel');
+  duel.a.net.lives(5);
   assert.match((await expect(duel.a, 'error')).message, /already left/);
 });
 

@@ -48,6 +48,7 @@ const PARSERS = {
     && { t: 'create', mode: m.mode, name: sanitiseName(m.name), public: m.public === true },
   rooms: (m) => only(m, ['t', 'mode']) && isMode(m.mode) && { t: 'rooms', mode: m.mode },
   fill: (m) => only(m, ['t', 'ai']) && Number.isInteger(m.ai) && m.ai >= 0 && m.ai < 8 && { t: 'fill', ai: m.ai },
+  lives: (m) => only(m, ['t', 'lives']) && Number.isInteger(m.lives) && m.lives >= 1 && m.lives <= 8 && { t: 'lives', lives: m.lives },
   listing: (m) => only(m, ['t', 'public']) && typeof m.public === 'boolean' && { t: 'listing', public: m.public },
   join: (m) => only(m, ['t', 'code', 'name']) && isCode(m.code) && isName(m.name)
     && { t: 'join', code: m.code.toUpperCase(), name: sanitiseName(m.name) },

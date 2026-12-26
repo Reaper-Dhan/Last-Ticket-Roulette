@@ -31,7 +31,8 @@ export const ROUNDS = Object.freeze([
 // Last Ticket is a single round of its own. A bigger table gets fewer lives each, or it would never end.
 export const LAST_SEATS = Object.freeze(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
 export const lastLives = (seated) => (seated <= 4 ? 4 : 3);
-const roundsLast = (seated) => Object.freeze([round('Last Ticket', lastLives(seated), 0)]);
+export const MAX_LIVES = 8; // the most a private table can ask for
+const roundsLast = (seated, lives = lastLives(seated)) => Object.freeze([round('Last Ticket', lives, 0)]);
 
 const mode = (id, order, teams, bestOf) =>
   Object.freeze({
@@ -81,12 +82,13 @@ function hashSeed(seed) {
 }
 
 // `rng` (returns 0..1) replaces the seeded generator; the server passes a cryptographic one.
-// `seats`: who is at the table, for Last Ticket (four unless told).
-export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {}, seats: taken } = {}) {
+// `seats`: who is at the table, for Last Ticket (four unless told). `lives`: how many each gets there.
+export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {}, seats: taken, lives: wanted } = {}) {
   if (!Object.hasOwn(MODES, modeId)) throw new Error(`There is no mode "${modeId}".`);
   const last = modeId === 'last';
   const M = last && taken ? lastMode(taken) : MODES[modeId];
-  const rounds = last ? roundsLast(M.seats.length) : ROUNDS;
+  if (wanted !== undefined && !(last && Number.isInteger(wanted) && wanted >= 1 && wanted <= MAX_LIVES)) throw new Error('That number of lives is not allowed.');
+  const rounds = last ? roundsLast(M.seats.length, wanted) : ROUNDS;
   if (!rounds[firstRound]) throw new Error(`There is no round ${firstRound}.`);
   const teams = Object.keys(M.teams);
   const noScore = () => Object.fromEntries(teams.map((t) => [t, 0]));
