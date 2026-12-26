@@ -34,6 +34,17 @@ Open <http://localhost:8790> in **two tabs or windows**. In the first, open a co
 note the 4-letter code. In the second, join with that code, or pick the room from the list if it is public. Open the second tab fresh: a *duplicated*
 tab copies your seat and takes it over from the first.
 
+## Inviting people, and keeping the game moving
+
+- "Invite with a link" in the waiting room shares an address that leads straight to that room.
+- The host can remove somebody from the waiting room. From a public room they cannot come back.
+- A waiting room holds an absent player's seat for ten minutes, so a phone may go to sleep while its owner sends the
+  link. If the host is away for 20 seconds, somebody who is there becomes host.
+- A public Last Ticket room leaves by itself a minute after the second player boards.
+- Each move has 45 seconds; then the gun goes on without a shot. Three missed turns in a row cost the seat (not in
+  co-op). Whoever stays when a duel is abandoned has won it.
+- Rude names are replaced by "Passenger". These times are set in `server/config.js`, the names in `server/protocol.js`.
+
 ## Last Ticket: two to eight players
 
 Choose Last Ticket, then "Play with people", and open a room; up to eight players join. The game starts
@@ -47,6 +58,18 @@ On one computer use one tab per player.
 
 The table grows with the company: a square for up to four, a hexagon for five or six, an octagon for seven
 or eight, with a side for everyone.
+
+## Daily ticket, record and saved story
+
+The daily ticket is one Last Ticket game a day against three AI passengers. The first load, the shop and the rivals'
+way of playing follow from the date, so everyone starts the same game; the first finish of a day counts and can be
+shared. "Your record" keeps results, streaks and twelve stamps. The solo story goes on from the part you reached. All
+of this lives in the browser's storage (`src/ui/record.js`), not on the server.
+
+## The figures
+
+`public/models/*.glb.gz` are made by `tools/humans/run.sh`; its last step, `tools/humans/pack.mjs`, shrinks and zips
+them. The title loads only the Conductor, and each table only the people who sit at it.
 
 ## Themes
 
