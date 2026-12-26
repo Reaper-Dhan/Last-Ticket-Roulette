@@ -1,0 +1,104 @@
+// Shape, size and rate checks for everything a client can send. Nothing here touches the game.
+
+export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
+export const MAX_PAYLOAD = 1024;
+
+const SEAT_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'con']);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isSlot = (v) => Number.isInteger(v) && v >= 0 && v < 4;
+const only = (obj, keys) => Object.keys(obj).every((k) => keys.includes(k));
+
+export function sanitiseName(raw) {
+  const text = typeof raw === 'string' ? raw : '';
+  const clean = text
+    .slice(0, 200)
+    .replace(/\s+/gu, ' ')
+    .replace(/[\p{C}<>]/gu, '') // control, format (bidi overrides), unassigned, markup brackets
+    .trim();
+  return [...clean].slice(0, 16).join('').trim() || 'Passenger';
+}
+
+// Returns a fresh object holding only known fields, or null.
+function cleanAction(a) {
+  if (!isObject(a)) return null;
+  const { type, target, slot, index, to } = a;
+  switch (type) {
+    case 'shoot':
+      return only(a, ['type', 'target']) && SEAT_IDS.has(target) ? { type, target } : null;
+    case 'buy':
+      return only(a, ['type', 'slot']) && isSlot(slot) ? { type, slot } : null;
+    case 'use':
+      if (!only(a, ['type', 'index', 'target']) || !isSlot(index)) return null;
+      if (target === undefined) return { type, index };
+      return SEAT_IDS.has(target) ? { type, index, target } : null;
+    case 'give':
+      return only(a, ['type', 'index', 'to']) && isSlot(index) && SEAT_IDS.has(to) ? { type, index, to } : null;
+    default:
+      return null;
+  }
+}
+
+const isName = (v) => v === undefined || typeof v === 'string';
+const isCode = (v) => typeof v === 'string' && /^[A-Za-z]{4}$/.test(v);
+
+const PARSERS = {
+  create: (m) => only(m, ['t', 'mode', 'name']) && ['duel', 'coop', 'last'].includes(m.mode) && isName(m.name)
+    && { t: 'create', mode: m.mode, name: sanitiseName(m.name) },
+  join: (m) => only(m, ['t', 'code', 'name']) && isCode(m.code) && isName(m.name)
+    && { t: 'join', code: m.code.toUpperCase(), name: sanitiseName(m.name) },
+  rejoin: (m) => only(m, ['t', 'code', 'token']) && isCode(m.code)
+    && typeof m.token === 'string' && /^[A-Za-z0-9_-]{32}$/.test(m.token)
+    && { t: 'rejoin', code: m.code.toUpperCase(), token: m.token },
+  act: (m) => {
+    const action = only(m, ['t', 'action']) && cleanAction(m.action);
+    return action && { t: 'act', action };
+  },
+  emote: (m) => only(m, ['t', 'id'])
+    && ((Number.isInteger(m.id) && m.id >= 0 && m.id < 32) || (typeof m.id === 'string' && /^[a-z0-9_-]{1,24}$/i.test(m.id)))
+    && { t: 'emote', id: m.id },
+  begin: (m) => only(m, ['t']) && { t: 'begin' },
+  rematch: (m) => only(m, ['t']) && { t: 'rematch' },
+  next: (m) => only(m, ['t']) && { t: 'next' },
+  retry: (m) => only(m, ['t']) && { t: 'retry' },
+  leave: (m) => only(m, ['t']) && { t: 'leave' },
+  ping: (m) => only(m, ['t']) && { t: 'ping' },
+};
+
+/** Parse one text frame. Returns a clean message or null. */
+export function parseMessage(text) {
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(m) || typeof m.t !== 'string' || !Object.hasOwn(PARSERS, m.t)) return null;
+  return PARSERS[m.t](m) || null;
+}
+
+/** Token bucket: `take()` is false once the burst is spent and refill has not caught up. */
+export function bucket(burst, perSecond, now = Date.now) {
+  let tokens = burst;
+  let last = now();
+  const refill = () => {
+    const t = now();
+    tokens = Math.min(burst, tokens + ((t - last) / 1000) * perSecond);
+    last = t;
+  };
+  return {
+    take() {
+      refill();
+      if (tokens < 1) return false;
+      tokens -= 1;
+      return true;
+    },
+    peek() {
+      refill();
+      return tokens >= 1;
+    },
+    full() {
+      refill();
+      return tokens >= burst;
+    },
+  };
+}

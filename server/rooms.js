@@ -1,0 +1,351 @@
+// Rooms, seats and the authoritative game. Each seat only ever receives its own view and events.
+import { Buffer } from 'node:buffer';
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { CODE_ALPHABET } from './protocol.js';
+
+const SEATS = { duel: ['p1', 'p2'], coop: ['p1', 'p2'], last: ['p1', 'p2', 'p3', 'p4'] };
+// AI passengers in Last Ticket, by seat.
+const BOT_NAMES = { p1: 'Big Anselm', p2: 'Mr. Quill', p3: 'Old Tamsin', p4: 'Corporal Ode' }; // fixed to the passenger models by seat
+const secureRandom = () => randomInt(2 ** 32) / 2 ** 32;
+
+// Rough time a client needs to animate each event, so the Conductor does not talk over it.
+const ANIMATION_MS = {
+  roundStart: 2000, loaded: 1800, restock: 500, turnStart: 500, chamber: 400, buy: 600, use: 800, give: 600,
+  reveal: 900, eject: 900, swap: 900, heal: 700, coal: 700, badge: 600, silenced: 700,
+  fire: 1600, fare: 300, hurt: 900, out: 1200, heat: 200, roundEnd: 2000, gameEnd: 2000,
+};
+
+export function createRooms({ engine, ai, send, limits, timing }) {
+  const rooms = new Map();
+
+  const seated = (room) => SEATS[room.mode].map((s) => room.seats[s]).filter(Boolean);
+  const humans = (room) => seated(room).filter((p) => !p.bot);
+  const present = (room) => humans(room).filter((p) => p.ws);
+  const players = (room) => seated(room).map((p) => ({
+    seat: p.seat, name: p.name, connected: !!(p.bot || p.ws), ...(p.bot ? { bot: true } : {}),
+  }));
+  const touch = (room) => { room.touched = Date.now(); };
+  const fail = (ws, message) => send(ws, { t: 'error', message });
+  const seatOf = (ws) => (ws.ref ? { room: ws.ref.room, player: ws.ref.room.seats[ws.ref.seat] } : null);
+
+  function sendRoom(room, player) {
+    send(player.ws, {
+      t: 'room', code: room.code, token: player.token, seat: player.seat, mode: room.mode, players: players(room),
+      host: room.host, max: SEATS[room.mode].length,
+    });
+  }
+
+  const announce = (room) => present(room).forEach((p) => sendRoom(room, p));
+  const sendReady = (room) => present(room).forEach((p) => send(p.ws, { t: 'rematch', ready: [...room.ready].sort() }));
+
+  function newCode() {
+    for (;;) {
+      let code = '';
+      for (let i = 0; i < 4; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+      if (!rooms.has(code)) return code;
+    }
+  }
+
+  function seatPlayer(room, seat, name, ws) {
+    const player = { seat, name, ws, token: randomBytes(24).toString('base64url'), dropTimer: null };
+    room.seats[seat] = player;
+    ws.ref = { room, seat };
+    return player;
+  }
+
+  function closeRoom(room, reason) {
+    if (!rooms.delete(room.code)) return;
+    stopAI(room);
+    for (const p of humans(room)) {
+      clearTimeout(p.dropTimer);
+      if (!p.ws) continue;
+      p.ws.ref = null;
+      send(p.ws, { t: 'closed', reason });
+    }
+  }
+
+  function sendEvents(room, player, events) {
+    const { game } = room;
+    send(player.ws, {
+      t: 'events',
+      events: game.eventsFor(player.seat, events),
+      view: game.view(player.seat),
+      legal: game.legal(player.seat),
+      seq: room.seq,
+    });
+  }
+
+  function broadcast(room, events) {
+    room.seq += 1;
+    stopAI(room);
+    for (const p of present(room)) sendEvents(room, p, events);
+    const animation = events.reduce((ms, e) => ms + (ANIMATION_MS[e.type] ?? 300), 0);
+    room.readyAt = Date.now() + Math.min(animation, 12000) * timing.pace;
+    scheduleAI(room);
+  }
+
+  function stopAI(room) {
+    clearTimeout(room.aiTimer);
+    room.aiTimer = null;
+  }
+
+  const aiSeat = (room, seat) => seat === 'con' || !!room.seats[seat]?.bot;
+
+  // Last Ticket: a dropped player's turn is played for them while their seat is still held.
+  const absent = (room, seat) => room.mode === 'last' && !!room.seats[seat] && !room.seats[seat].bot && !room.seats[seat].ws;
+  const aiMoves = (room, seat) => aiSeat(room, seat) || absent(room, seat);
+
+  // A pending move is left alone, so sockets coming and going cannot keep pushing it back.
+  function scheduleAI(room) {
+    if (!room.game) return; // still in the lobby
+    const { phase, turn } = room.game.state;
+    if (phase !== 'play' || room.covering !== turn) room.covering = null;
+    if (phase !== 'play' || !aiMoves(room, turn) || !present(room).length) return stopAI(room); // or nobody watching
+    if (room.aiTimer) return;
+    // The wait for an absent player comes once; the rest of that turn is played at the usual pace.
+    const wait = absent(room, turn) && room.covering !== turn ? timing.coverMs : (600 + randomInt(700)) * timing.pace;
+    room.aiTimer = setTimeout(() => {
+      room.aiTimer = null;
+      if (!aiMoves(room, turn)) return; // they came back
+      if (absent(room, turn)) room.covering = turn;
+      aiTurn(room, turn);
+    }, Math.max(0, room.readyAt - Date.now()) + wait);
+  }
+
+  function aiTurn(room, seat) {
+    const { game, mode } = room;
+    let events;
+    try {
+      const legal = game.legal(seat);
+      try {
+        const skill = ai.ROUND_SKILL?.[mode]?.[game.state.round];
+        events = game.act(seat, ai.chooseAction(game.view(seat), legal, { seat, skill, rng: Math.random }));
+      } catch (err) {
+        console.error('AI move failed, taking a plain shot:', err.message);
+        events = game.act(seat, legal.find((a) => a.type === 'shoot' && a.target !== seat) ?? legal[0]);
+      }
+      broadcast(room, events);
+    } catch (err) {
+      console.error('Room closed after a game error:', err);
+      closeRoom(room, 'The Conductor lost the thread. Please start a new game.');
+    }
+  }
+
+  function startGame(room) {
+    const names = Object.fromEntries(seated(room).map((p) => [p.seat, p.name]));
+    if (room.mode === 'coop') names.con = 'The Conductor';
+    // Crypto-backed shuffles: a 32-bit seed could be brute-forced from the announced load and rack.
+    room.game = engine.createGame({ mode: room.mode, names, rng: secureRandom });
+    const events = room.game.start();
+    for (const p of present(room)) send(p.ws, { t: 'start', view: room.game.view(p.seat) });
+    broadcast(room, events);
+  }
+
+  // Every connected passenger has asked: deal a fresh match.
+  function tryRematch(room) {
+    if (!room.ready.size || room.game?.state.phase !== 'over') return;
+    if (!present(room).length || !present(room).every((p) => room.ready.has(p.seat))) return;
+    room.ready.clear();
+    room.readyAt = 0;
+    broadcast(room, room.game.rematch());
+  }
+
+  // A passenger is gone for good (left, or never came back).
+  function vacate(room, player, reason) {
+    clearTimeout(player.dropTimer);
+    if (player.ws) player.ws.ref = null;
+    player.ws = null;
+    if (room.mode !== 'last') return closeRoom(room, reason);
+    room.ready.delete(player.seat);
+    if (room.game?.state.turn === player.seat) stopAI(room); // no longer waiting for them
+    if (room.game) {
+      // An AI takes the seat, and the old token stops working.
+      Object.assign(player, { bot: true, token: null });
+    } else delete room.seats[player.seat];
+    const left = humans(room);
+    if (!left.length) return closeRoom(room, reason);
+    if (!left.some((p) => p.seat === room.host)) room.host = (left.find((p) => p.ws) ?? left[0]).seat;
+    announce(room);
+    tryRematch(room);
+    scheduleAI(room);
+  }
+
+  const handlers = {
+    create(ws, { mode, name }) {
+      if (ws.ref) return fail(ws, 'Leave the current game first.');
+      if (rooms.size >= limits.maxRooms) return fail(ws, 'The train is full. Try again later.');
+      if ([...rooms.values()].filter((r) => r.ip === ws.ip).length >= limits.maxRoomsPerIp) {
+        return fail(ws, 'Too many games open from this address.');
+      }
+      const room = { code: newCode(), mode, ip: ws.ip, host: 'p1', seats: {}, game: null, seq: 0, readyAt: 0, aiTimer: null, covering: null, ready: new Set() };
+      touch(room);
+      rooms.set(room.code, room);
+      sendRoom(room, seatPlayer(room, 'p1', name, ws));
+    },
+
+    join(ws, { code, name }) {
+      if (ws.ref) return fail(ws, 'Leave the current game first.');
+      if (!ws.guesses.peek()) return fail(ws, 'Too many wrong codes. Wait a minute.');
+      const room = rooms.get(code);
+      if (!room) {
+        ws.guesses.take();
+        return fail(ws, 'No game has that code.');
+      }
+      const seat = SEATS[room.mode].find((s) => !room.seats[s]);
+      if (!seat) {
+        ws.guesses.take();
+        return fail(ws, 'That compartment is full.');
+      }
+      seatPlayer(room, seat, name, ws);
+      touch(room);
+      announce(room);
+      if (seated(room).length === SEATS[room.mode].length) startGame(room);
+    },
+
+    begin(ws) {
+      const seat = seatOf(ws);
+      if (seat?.room.mode !== 'last') return fail(ws, 'There is nothing to start.');
+      const { room, player } = seat;
+      if (room.game) return fail(ws, 'The train has already left.');
+      if (player.seat !== room.host) return fail(ws, 'Only the host can start.');
+      if (present(room).length < 2) return fail(ws, 'Waiting for a second passenger.');
+      for (const s of SEATS.last) {
+        room.seats[s] ??= { seat: s, name: BOT_NAMES[s], ws: null, token: null, dropTimer: null, bot: true };
+      }
+      touch(room);
+      announce(room);
+      startGame(room);
+    },
+
+    rematch(ws) {
+      const seat = seatOf(ws);
+      const room = seat?.room;
+      if (!room?.game || (room.mode !== 'duel' && room.mode !== 'last') || room.game.state.phase !== 'over') return;
+      if (room.ready.has(seat.player.seat)) return;
+      room.ready.add(seat.player.seat);
+      touch(room);
+      sendReady(room);
+      tryRematch(room);
+    },
+
+    rejoin(ws, { code, token }) {
+      if (ws.ref) return fail(ws, 'Leave the current game first.');
+      // `closed`, not `error`: the client must forget the token.
+      const refuse = () => send(ws, { t: 'closed', reason: 'That seat is no longer available.' });
+      if (!ws.guesses.peek()) return fail(ws, 'Too many wrong codes. Wait a minute.');
+      const room = rooms.get(code);
+      const given = Buffer.from(token);
+      const player = room && humans(room).find((p) => {
+        const real = Buffer.from(p.token);
+        return real.length === given.length && timingSafeEqual(real, given);
+      });
+      if (!player) {
+        ws.guesses.take();
+        return refuse();
+      }
+      const old = player.ws;
+      if (old) {
+        old.ref = null;
+        send(old, { t: 'closed', reason: 'Your seat was taken over by another window.' });
+      }
+      clearTimeout(player.dropTimer);
+      player.ws = ws;
+      ws.ref = { room, seat: player.seat };
+      touch(room);
+      sendRoom(room, player);
+      for (const p of humans(room)) if (p !== player && p.ws) send(p.ws, { t: 'peer', seat: player.seat, connected: true });
+      if (room.game) {
+        send(ws, { t: 'start', view: room.game.view(player.seat) });
+        sendEvents(room, player, []);
+        if (room.ready.size) send(ws, { t: 'rematch', ready: [...room.ready].sort() });
+        if (room.game.state.turn === player.seat) {
+          stopAI(room); // any move waiting to be made for them
+          room.covering = null;
+        }
+        room.readyAt = 0;
+        scheduleAI(room);
+      }
+    },
+
+    act(ws, { action }) {
+      const seat = seatOf(ws);
+      if (!seat?.room.game) return fail(ws, 'No game is running.');
+      const { room, player } = seat;
+      let events;
+      try {
+        events = room.game.act(player.seat, action); // seat comes from the connection, never the message
+      } catch (err) {
+        return fail(ws, String(err?.message ?? 'That is not allowed.').slice(0, 200));
+      }
+      touch(room);
+      broadcast(room, events);
+    },
+
+    // Both players may press these; only the first one moves the game.
+    next(ws) { advance(ws, 'roundOver', 'nextRound'); },
+    retry(ws) { advance(ws, 'lost', 'retryRound'); },
+
+    emote(ws, { id }) {
+      const seat = seatOf(ws);
+      if (!seat || !ws.emotes.take()) return;
+      touch(seat.room);
+      for (const p of humans(seat.room)) if (p.ws) send(p.ws, { t: 'emote', seat: seat.player.seat, id });
+    },
+
+    leave(ws) {
+      const seat = seatOf(ws);
+      if (!seat) return;
+      ws.ref = null;
+      seat.player.ws = null;
+      vacate(seat.room, seat.player, `${seat.player.name} left the train.`);
+    },
+
+    ping(ws) { send(ws, { t: 'pong' }); },
+  };
+
+  function advance(ws, phase, method) {
+    const room = seatOf(ws)?.room;
+    if (!room?.game || room.game.state.phase !== phase) return;
+    touch(room);
+    let events;
+    try {
+      events = room.game[method]();
+    } catch (err) {
+      return fail(ws, String(err?.message).slice(0, 200));
+    }
+    broadcast(room, events);
+  }
+
+  const sweep = setInterval(() => {
+    const cutoff = Date.now() - timing.idleMs;
+    for (const room of [...rooms.values()]) if (room.touched < cutoff) closeRoom(room, 'The carriage sat idle too long.');
+  }, Math.max(20, Math.min(timing.idleMs / 4, 30000)));
+  sweep.unref?.(); // Workers timers may have no unref
+
+  return {
+    get size() { return rooms.size; },
+    handle(ws, message) { handlers[message.t](ws, message); },
+    disconnect(ws) {
+      const seat = seatOf(ws);
+      if (!seat) return;
+      const { room, player } = seat;
+      ws.ref = null;
+      player.ws = null;
+      for (const p of humans(room)) if (p.ws) send(p.ws, { t: 'peer', seat: player.seat, connected: false });
+      player.dropTimer = setTimeout(() => {
+        try {
+          vacate(room, player, `${player.name} did not come back.`);
+        } catch (err) {
+          console.error('Takeover failed:', err);
+          closeRoom(room, 'The Conductor lost the thread. Please start a new game.');
+        }
+      }, timing.rejoinMs);
+      tryRematch(room);
+      scheduleAI(room);
+    },
+    close() {
+      clearInterval(sweep);
+      for (const room of [...rooms.values()]) closeRoom(room, 'The server is shutting down.');
+    },
+  };
+}
