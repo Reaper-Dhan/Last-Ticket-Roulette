@@ -76,6 +76,10 @@ skin('skins02/skins/jartur69_old*/*.png', 'anselm', (1.0, 0.90, 0.80), 1.35, 1.3
 skin('skins02/skins/onlytheghosts_old*/*.png', 'quill', (0.94, 0.92, 0.90), 0.8, 1.35)
 skin('skins01/skins/onlytheghosts_old*/*diffuse*.png', 'tamsin', (0.95, 0.90, 0.87), 0.75, 1.75)
 skin('skins02/skins/mindfront_skin_male_african*/*middleage.png', 'ode', (1.25, 1.22, 1.2), 0.95, 1.2)
+skin('makehuman_system_assets/skins/middleage_african_female/*diffuse.png', 'vesper', (1.35, 1.3, 1.28), 0.95, 1.15)
+skin('skins02/skins/jartur69_middleage*/*.png', 'rao', (0.74, 0.60, 0.47), 1.25, 1.35)
+skin('skins01/skins/toigo_light_skin_female_ginger/*ginger.png', 'ilse', (0.98, 0.95, 0.92), 0.8, 1.3)
+skin('makehuman_system_assets/skins/young_asian_male/*.png', 'pell', (1.0, 0.94, 0.86), 0.95, 1.25)
 
 dark = lambda a: (lum(a) < 0.42) & (a.max(-1) - a.min(-1) < 0.16)
 navy = lambda a: (a[..., 2] > a[..., 0] * 1.12) & (lum(a) < 0.45)
@@ -86,6 +90,10 @@ cloth(S + 'toigo_male_suit_tie_and_jacket/*diff.png', 'quill_suit', rgb('2b4045'
 cloth(S + 'toigo_female_suit_2/Fsuit2.png', 'tamsin_suit', rgb('49283f'), pink, S + 'toigo_female_suit_2/Fsuit2-norm.png', quiet=0.4)
 cloth(S + 'toigo_male_double-breasted_suit/DB-suit.png', 'ode_coat', rgb('6f6040'), navy, S + 'toigo_male_double-breasted_suit/DB-suit-norm.png', quiet=0.4)
 cloth(S + 'toigo_male_double-breasted_suit/DB-suit.png', 'conductor_coat', rgb('1b2336'), navy, S + 'toigo_male_double-breasted_suit/DB-suit-norm.png', quiet=0.6)
+cloth(S + 'toigo_female_double-breasted_suit/DB-suit-Fem.png', 'vesper_suit', rgb('2c4a38'), dark, S + 'toigo_female_double-breasted_suit/DB-suit-Fem-norm.png', quiet=0.4)
+cloth(S + 'toigo_suit_with_jacket_and_bowtie/SuitBowtie-diff2.png', 'rao_suit', rgb('5a4030'), dark, quiet=0.45)
+cloth(S + 'toigo_female_suit/MHSuitsFem-diff.png', 'ilse_suit', rgb('4c5a6c'), dark, quiet=0.35)
+cloth(S + 'toigo_suit_with_dinner_jacket/SuitDinnerJacket.png', 'pell_jacket', rgb('b5a685'), lambda a: lum(a) > 0.7, S + 'toigo_suit_with_dinner_jacket/SuitDinnerJacket-norm.png', quiet=0.2)
 coat = arr(Image.open(os.path.join(OUT, 'conductor_coat.png')))
 patch = coat[:215, 805:]; g = lum(patch)[..., None]     # the button corner of the sheet
 patch[:] = np.clip(0.55 + (g / max(float(g.mean()), 1e-3) - 1) * 0.5, 0.15, 1.3) * np.array(rgb('c08a34')) * 1.5

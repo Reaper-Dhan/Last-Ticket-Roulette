@@ -1,4 +1,4 @@
-"""Builds the four travellers as skinned GLBs with MPFB (MakeHuman).
+"""Builds the eight travellers as skinned GLBs with MPFB (MakeHuman).
 Usage: blender -b -P build.py -- <unpacked packs> <prepared textures> <out dir> [name ...] [--preview]"""
 import bpy, bmesh, glob, math, os, sys
 import numpy as np
@@ -34,6 +34,26 @@ CAST = {
         targets={'chin/chin-width-incr': .4, 'chin/chin-prominent-incr': .3, 'cheek/*-cheek-bones-incr': .4, 'head/head-square': .4, 'eyes/*-eye-bag-incr': .3},
         eyes='brown', brow=('eyebrow004', (.03, .025, .02)), hair=None,
         wear=[('suits01/clothes/toigo_male_double-breasted_suit', 'ode_coat', .92, None), ('hats02/clothes/mrgreaterthan_m1_helmet', 'helmet', .75, 'hat')]),
+    'vesper': dict(
+        macro=dict(gender=0.0, age=0.60, muscle=0.5, weight=0.55, proportions=0.65, height=0.5, cupsize=0.5, firmness=0.6, race=race(0, .1, .9)),
+        targets={'cheek/*-cheek-bones-incr': .5, 'chin/chin-prominent-incr': .2, 'eyes/*-eye-bag-incr': .2},
+        eyes='brown', brow=('eyebrow009', (.03, .025, .02)), hair=('afro01', (.05, .042, .04)),
+        wear=[('suits01/clothes/toigo_female_double-breasted_suit', 'vesper_suit', .88, None)]),
+    'rao': dict(
+        macro=dict(gender=1.0, age=0.66, muscle=0.4, weight=0.62, proportions=0.5, height=0.45, cupsize=0.5, firmness=0.5, race=race(.3, .55, .15)),
+        targets={'nose/nose-hump-incr': .3, 'nose/nose-width2-incr': .3, 'eyes/*-eye-bag-incr': .5, 'cheek/*-cheek-volume-incr': .2},
+        eyes='brown', brow=('eyebrow011', (.06, .05, .045)), hair=('short04', (.13, .12, .12)),
+        wear=[('suits01/clothes/toigo_suit_with_jacket_and_bowtie', 'rao_suit', .92, None), ('glasses01/clothes/spamrakuen_tbm_glasses_frames_01', (.5, .36, .14), .3, None)]),
+    'ilse': dict(
+        macro=dict(gender=0.0, age=0.52, muscle=0.45, weight=0.42, proportions=0.6, height=0.55, cupsize=0.45, firmness=0.6, race=race(0, 1, 0)),
+        targets={'nose/nose-point-up': .3, 'chin/chin-prominent-incr': .3, 'cheek/*-cheek-bones-incr': .4},
+        eyes='green', brow=('eyebrow010', (.30, .13, .06)), hair=('braid01', (.42, .15, .06)),
+        wear=[('suits01/clothes/toigo_female_suit', 'ilse_suit', .9, None)]),
+    'pell': dict(
+        macro=dict(gender=1.0, age=0.52, muscle=0.45, weight=0.36, proportions=0.6, height=0.5, cupsize=0.5, firmness=0.5, race=race(1, 0, 0)),
+        targets={'cheek/*-cheek-bones-incr': .3, 'chin/chin-width-decr': .2},
+        eyes='brown', brow=('eyebrow006', (.03, .025, .02)), hair=('short01', (.045, .04, .04)),
+        wear=[('suits01/clothes/toigo_suit_with_dinner_jacket', 'pell_jacket', .85, None)]),
     # the Conductor has no face: the game sets a signal lamp on these shoulders
     'conductor': dict(
         macro=dict(gender=1.0, age=0.55, muscle=0.78, weight=0.55, proportions=0.75, height=0.86, cupsize=0.5, firmness=0.5, race=race(0, 1, 0)),

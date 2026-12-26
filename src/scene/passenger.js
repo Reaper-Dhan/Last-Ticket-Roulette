@@ -229,6 +229,10 @@ const SEATED = [
   { seat: 0.5, z: -0.04, headDown: -0.06, posture: { lean: -0.02, headP: 0, headR: -0.03, rest: 0.17 } },
   { seat: 0.65, z: 0.06, headDown: -0.1, posture: { lean: 0.07, headP: 0.02, headR: 0.04, rest: 0.13 } },
   { seat: 0.48, z: -0.05, headDown: -0.06, posture: { lean: 0.03, headP: 0, headR: 0.03, rest: 0.2 } },
+  { seat: 0.52, z: -0.04, headDown: -0.06, posture: { lean: -0.01, headP: 0, headR: 0.03, rest: 0.16 } },
+  { seat: 0.52, z: -0.04, headDown: -0.06, posture: { lean: 0.05, headP: 0.01, headR: -0.03, rest: 0.18 } },
+  { seat: 0.52, z: -0.04, headDown: -0.06, posture: { lean: 0.03, headP: 0, headR: -0.02, rest: 0.15 } },
+  { seat: 0.51, z: -0.04, headDown: -0.06, posture: { lean: 0, headP: 0, headR: 0.04, rest: 0.18 } },
 ];
 const MOOD = { calm: 0, pleased: -0.05, wary: 0.07, angry: 0.13 };
 
@@ -242,7 +246,7 @@ function realPassenger(THREE, v) {
   const cfg = {
     waistY: size.waist, shoulder: size.shoulder, L1: size.L1, L2: size.L2, hand: 1, neck: [0, size.neck[1] - size.waist, size.neck[2]], posture,
     rest: [posture.rest, 0.79, 0.4], reachAt: [-0.08, 0.82, 0.55], aimAt: [0, 1.1, 1.6], aimGrip: [-0.1, size.shoulder[1] - 0.09, 0.2],
-    real: true, falls: ['forward', 'back', 'forward', 'side'][v], selfGap: 0.11, selfGrip, selfPoint: [0, 0.03, 0.11], selfHeadP: -0.1,
+    real: true, falls: ['forward', 'back', 'forward', 'side', 'side', 'forward', 'back', 'forward'][v], selfGap: 0.11, selfGrip, selfPoint: [0, 0.03, 0.11], selfHeadP: -0.1,
   };
   const rig = createRig(THREE, cfg, parts);
   const headAnchor = new THREE.Object3D(), handAnchor = new THREE.Object3D();
@@ -273,8 +277,8 @@ function realPassenger(THREE, v) {
 }
 
 export function createPassenger(THREE, { variant = 0 } = {}) {
-  const v = variant & 3;
-  if (human(HUMANS[v])) return realPassenger(THREE, v);
+  if (human(HUMANS[variant])) return realPassenger(THREE, variant);
+  const v = variant & 3; // only four were ever drawn
   const L = LOOKS[v];
   const group = new THREE.Group();
   group.name = 'passenger' + v;

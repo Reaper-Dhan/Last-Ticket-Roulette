@@ -4,22 +4,21 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Vector3 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
-export const HUMANS = ['anselm', 'quill', 'tamsin', 'ode', 'conductor'];
+export const HUMANS = ['anselm', 'quill', 'tamsin', 'ode', 'vesper', 'rao', 'ilse', 'pell']; // by seat; 'conductor' is one too
 const loaded = {};
 const stains = {}; // name -> uniforms shared by every material of that figure
 const failed = new Set();
-let loading = null;
+const loading = {};
 
 export const human = (name) => loaded[name] ?? null;
 /** Still on its way: better an empty seat for a moment than the drawn figure, then a swap. */
 export const awaited = (name) => !loaded[name] && !failed.has(name);
 
-/** Fetches every figure once. Whatever fails is simply left out, and the drawn figure stays. */
-export function loadHumans(onEach) {
-  loading ??= (() => {
-    const loader = new GLTFLoader();
-    // the Conductor is on the title screen, so he comes first
-    return Promise.all([...HUMANS].reverse().map(async (name) => {
+/** Fetches each figure once. Whatever fails is simply left out, and the drawn figure stays. */
+export function loadHumans(onEach, names) {
+  const loader = new GLTFLoader();
+  return Promise.all(names.map((name) => {
+    loading[name] ??= (async () => {
       try {
         const { scene } = await loader.loadAsync(`models/${name}.glb`);
         stains[name] = { uBlood: { value: 0 }, uWound: { value: new Vector3() } };
@@ -30,12 +29,12 @@ export function loadHumans(onEach) {
         failed.add(name);
         onEach?.(name);
       }
-    }));
-  })();
-  return loading;
+    })();
+    return loading[name];
+  }));
 }
 
-const LIFT = { gloves: 0.5, conductor_coat: 2.4, quill_suit: 2.3, tamsin_suit: 2.4, cloche: 2.2, fedora: 2, ode_coat: 1.5, helmet: 1.2, sweater: 1.5, anselm_trousers: 0.75 };
+const LIFT = { gloves: 0.5, conductor_coat: 2.4, quill_suit: 2.3, tamsin_suit: 2.4, cloche: 2.2, fedora: 2, ode_coat: 1.5, helmet: 1.2, vesper_suit: 2.2, rao_suit: 2, ilse_suit: 2, pell_jacket: 1.1, sweater: 1.5, anselm_trousers: 0.75 };
 
 function prepare(scene, stain) {
   scene.traverse((o) => {
