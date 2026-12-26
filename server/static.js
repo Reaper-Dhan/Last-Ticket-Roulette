@@ -45,7 +45,7 @@ async function resolveFile(root, url) {
     const real = await realpath(file); // a symlink must not lead out either
     if (!inside(await realpath(base), real)) return null;
     const info = await stat(real);
-    return info.isFile() ? { file: real, size: info.size, tag: `"${info.size.toString(36)}-${Math.trunc(info.mtimeMs).toString(36)}"` } : null;
+    return info.isFile() ? { file: real, size: info.size, fixed: pathname.startsWith('/assets/'), tag: `"${info.size.toString(36)}-${Math.trunc(info.mtimeMs).toString(36)}"` } : null;
   } catch {
     return null;
   }
@@ -61,13 +61,15 @@ export function staticHandler(root) {
         if (!built) return plain(res, 503, 'The game is not built yet: dist/ is missing. Run "npm run build", then reload.');
         return plain(res, 404, 'Not found');
       }
+      // the build names these after what is in them, so they never change
+      const cache = found.fixed ? 'public, max-age=31536000, immutable' : 'no-cache';
       // an unchanged file is not sent twice
-      if (req.headers['if-none-match'] === found.tag) return res.writeHead(304, { ETag: found.tag, 'Cache-Control': 'no-cache' }).end();
+      if (req.headers['if-none-match'] === found.tag) return res.writeHead(304, { ETag: found.tag, 'Cache-Control': cache }).end();
       res.writeHead(200, {
         ETag: found.tag,
         'Content-Type': TYPES[path.extname(found.file).toLowerCase()] ?? 'application/octet-stream',
         'Content-Length': found.size,
-        'Cache-Control': 'no-cache',
+        'Cache-Control': cache,
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
       });

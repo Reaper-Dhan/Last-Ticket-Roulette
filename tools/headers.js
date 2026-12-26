@@ -1,5 +1,5 @@
 // Writes the response headers for the Cloudflare copy of the game: node tools/headers.js <page> <folder> <out>
-// The page's one inline script is allowed by its hash, so the policy is made fresh for every build.
+// An inline script in the page, if there is one, is allowed by its hash, so the policy is made fresh for every build.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -9,7 +9,7 @@ const hashes = [...readFileSync(page, 'utf8').matchAll(/<script(?![^>]*\ssrc=)[^
 
 const policy = [
   "default-src 'self'",
-  `script-src 'self' ${hashes.join(' ')} https://static.cloudflareinsights.com`,
+  `script-src ${["'self'", ...hashes].join(' ')} https://static.cloudflareinsights.com`,
   "script-src-attr 'none'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:", // textures inside the models arrive as blobs
@@ -29,5 +29,7 @@ writeFileSync(out, `${folder}*
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   Strict-Transport-Security: max-age=31536000
+${folder}assets/*
+  Cache-Control: public, max-age=31536000, immutable
 `);
 console.log(`headers for ${folder}: ${hashes.length} script hash(es)`);
