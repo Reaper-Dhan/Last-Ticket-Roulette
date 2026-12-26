@@ -86,5 +86,11 @@ export const THEMES = Object.freeze({
   },
 });
 
+/** One at random, but not the one that is up now. */
+export function anotherTheme(now) {
+  const others = Object.keys(THEMES).filter((id) => id !== now);
+  return others[Math.floor(Math.random() * others.length)];
+}
+
 /** The theme with this id, or the original one if a saved id is no longer known. */
 export const themeOf = (id) => (Object.hasOwn(THEMES, id) ? THEMES[id] : THEMES.winter);

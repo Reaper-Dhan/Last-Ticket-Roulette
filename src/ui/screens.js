@@ -265,21 +265,22 @@ export function createScreens(root, { settings, items, on, hud }) {
 
   /** Pick how the train looks. The choice is applied behind the open list, so it can be seen at once. */
   function themes(back) {
-    const now = Object.hasOwn(THEMES, settings.theme) ? settings.theme : 'winter';
+    const now = Object.hasOwn(THEMES, settings.look) ? settings.look : 'random';
+    const list = { random: { name: 'Random', blurb: 'A different one for every game. Press again to change it now.' }, ...THEMES };
     open('themes', `
       <h2 id="dlg-title">Themes</h2>
       <p class="small">Changes the look and sound of the train, for you only. The rules stay the same.</p>
-      <div class="themes" role="radiogroup" aria-labelledby="dlg-title">${Object.entries(THEMES).map(([id, t]) => `
+      <div class="themes" role="radiogroup" aria-labelledby="dlg-title">${Object.entries(list).map(([id, t]) => `
         <button type="button" role="radio" aria-checked="${id === now}" data-look="${id}" ${id === now ? 'data-focus' : ''}><i class="look"></i><span><b>${t.name}</b><small>${t.blurb}</small></span></button>`).join('')}
       </div>
       <button type="button" class="primary" data-cmd="close">Done</button>`, { onClose: back || hide });
     const looks = [...sheet.querySelectorAll('[data-look]')];
     const choose = (b) => {
-      if (b.getAttribute('aria-checked') === 'true') return;
+      if (b.getAttribute('aria-checked') === 'true' && b.dataset.look !== 'random') return;
       on.gesture();
       on.click();
       for (const x of looks) x.setAttribute('aria-checked', String(x === b));
-      on.setting('theme', b.dataset.look);
+      on.setting('look', b.dataset.look);
     };
     looks.forEach((b, i) => {
       b.addEventListener('click', () => choose(b));

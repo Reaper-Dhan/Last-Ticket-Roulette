@@ -48,7 +48,7 @@ On one computer use one tab per player.
 ## Themes
 
 Five looks for the train: Blizzard, Red Desert, Neon City, Ghost Marsh and Deep Sea. Each has its own view,
-lights, colours and sounds. Pick one under "Themes" on the title screen or in the menu during a game. A theme
+lights, colours and sounds. Every game gets one at random; to keep one, pick it under "Themes" on the title screen or in the menu during a game. A theme
 is yours alone: the others in a room keep theirs, and the rules never change. To add one, add its entry to
 `src/themes.js`, its view to `src/scene/windows.js` and its menu colours to `src/ui/style.css`.
 

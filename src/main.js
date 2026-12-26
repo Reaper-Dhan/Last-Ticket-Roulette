@@ -1,4 +1,4 @@
-import { themeOf } from './themes.js';
+import { THEMES, themeOf, anotherTheme } from './themes.js';
 import { PROLOGUE, CHAPTERS, CHOICES, EPILOGUES, DEFEATS, DUEL_END, LAST_END } from './ui/story.js';
 import { createUI, EMOTES } from './ui/index.js';
 import { load, save, prefersReducedMotion } from './ui/store.js';
@@ -80,9 +80,19 @@ async function boot() {
     attempt(() => scene?.setReducedMotion(reducedMotion()));
     attempt(() => scene?.setBlood(settings.blood));
   };
+  // the theme on show: the one picked, or with 'random' a different one for every game
+  let theme = null, themePlayed = false;
   const applyTheme = () => {
-    document.documentElement.dataset.theme = settings.theme; // the menus' colours: see style.css
-    attempt(() => audio?.setWeather(themeOf(settings.theme).weather));
+    theme = Object.hasOwn(THEMES, settings.look) ? settings.look : anotherTheme(theme);
+    themePlayed = false;
+    document.documentElement.dataset.theme = theme; // the menus' colours: see style.css
+    attempt(() => audio?.setWeather(themeOf(theme).weather));
+  };
+  /** Once a game has been played with a random theme, the next one gets another. */
+  const nextTheme = () => {
+    if (!themePlayed || Object.hasOwn(THEMES, settings.look)) return;
+    applyTheme();
+    rebuildScene();
   };
   let sceneMode = 'title';
   const setMode = (mode) => {
@@ -142,8 +152,8 @@ async function boot() {
         save(settings);
         if (['master', 'music', 'sfx', 'mute'].includes(key)) applyVolume();
         if (key === 'reducedMotion' || key === 'blood') applyMotion();
-        if (key === 'theme') applyTheme();
-        if (key === 'quality' || key === 'theme') rebuildScene();
+        if (key === 'look') applyTheme();
+        if (key === 'quality' || key === 'look') rebuildScene();
         if (key === 'assist') ui.render();
       },
     },
@@ -165,7 +175,7 @@ async function boot() {
   applyTheme();
 
   // ---------- scene ----------
-  const look = () => `${settings.quality} ${settings.theme}`;
+  const look = () => `${settings.quality} ${theme}`;
   let built = null; // the look the present scene was built with
   async function buildScene(from = null) {
     if (!sceneModule) throw new Error('scene module unavailable');
@@ -180,7 +190,7 @@ async function boot() {
         if (name === 'fire') onShot?.();
       },
       quality: settings.quality,
-      theme: settings.theme,
+      theme,
       from,
     });
     built = wanted;
@@ -189,6 +199,7 @@ async function boot() {
   let building = null;
   /** Swap the scene for one with the present look. One at a time: a choice made meanwhile is built next. */
   function rebuildScene() {
+    if (!building && built === look()) return;
     building ??= (async () => {
       try {
         while (built !== look()) {
@@ -271,6 +282,8 @@ async function boot() {
     for (;;) {
       while (queue.length) {
         await gate();
+        if (queue[0]?.events.some((e) => e.type === 'roundStart' && e.round === 0)) { nextTheme(); themePlayed = true; }
+        await building; // nothing is played to a scene that is about to go
         if (mine !== epoch) return;
         const batch = queue.shift();
         await playBatch(batch, mine);
@@ -634,6 +647,7 @@ async function boot() {
     setMode('title');
     attempt(() => scene?.setInteractive(false));
     screens.title();
+    nextTheme();
   }
 
   // ---------- input ----------
