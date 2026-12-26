@@ -133,6 +133,7 @@ async function boot() {
       browse,
       create: (mode, name, open) => goOnline((s) => s.create(mode, name, open)),
       fill: (n) => session?.fill?.(n),
+      lives: (n) => session?.lives?.(n),
       ai: () => session?.ai > 0,
       listing: (open) => session?.listing?.(open),
       join: (code, name) => goOnline((s) => s.join(code, name)),

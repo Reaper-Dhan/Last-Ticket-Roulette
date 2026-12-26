@@ -52,6 +52,7 @@ kbd { font: 600 12px/1 var(--body); border: 1px solid currentColor; border-radiu
 .heart { width: 100%; display: block; fill: rgba(255,255,255,.17); }
 .hearts { display: inline-flex; gap: 3px; vertical-align: middle; }
 .hearts i { width: 16px; }
+.hearts b { line-height: 1; }
 .hearts .on .heart { fill: var(--red); }
 
 /* shells: live is red with a star, blank is pale with a ring */

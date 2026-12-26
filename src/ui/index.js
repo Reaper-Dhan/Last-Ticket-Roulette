@@ -244,6 +244,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
 
   // ---------- render ----------
   const hearts = (n, max) => `<span class="hearts" role="img" aria-label="${n} of ${max} lives">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}">${ICON.heart}</i>`).join('')}</span>`;
+  // a name plate has no room for a long row
+  const fewHearts = (n, max) => (max <= 5 ? hearts(n, max) : `<span class="hearts" role="img" aria-label="${n} of ${max} lives"><i class="on">${ICON.heart}</i><b>${n}</b></span>`);
   function facts(seat) {
     const s = disp;
     const n = s.lives[seat] ?? 0;
@@ -289,7 +291,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       const can = myTurn() && n > 0;
       const bot = table.mode === 'last' && table.bots?.includes(seat);
       q('.who', b).innerHTML = `<b>${escape(nameOf(seat))}</b>${bot ? '<small>AI</small>' : ''}${tagHtml(tags)}`;
-      q('.life', b).innerHTML = n > 0 ? `${hearts(n, max)}<span class="coins">${ICON.coin}<b>${disp.fare[seat] ?? 0}</b></span>` : '<span class="dead">Out</span>';
+      q('.life', b).innerHTML = n > 0 ? `${fewHearts(n, max)}<span class="coins">${ICON.coin}<b>${disp.fare[seat] ?? 0}</b></span>` : '<span class="dead">Out</span>';
       const bag = n > 0 ? disp.bag?.[seat] ?? [] : [];
       q('.holds', b).innerHTML = bag.map((id) => `<i title="${escape(items[id]?.name ?? id)}">${ICON[id] ?? ''}</i>`).join('');
       q('.go span', b).textContent = armed === seat ? 'Confirm' : 'Shoot';

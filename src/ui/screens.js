@@ -1,5 +1,6 @@
 // Everything that opens over the table: notice, title, lobby, rules, settings, pause, endings.
 import { THEMES } from '../themes.js';
+import { MAX_LIVES } from '../engine.js';
 import { MARK } from './marks.js';
 import { ICON } from './icons.js';
 import { PROLOGUE, CHAPTERS, EPILOGUES, PREMISE } from './story.js';
@@ -177,7 +178,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     if (box) box.textContent = text;
   }
 
-  function waiting({ code, mode, players, host, seat, max, ai = 0, public: listed }) {
+  function waiting({ code, mode, players, host, seat, max, ai = 0, public: listed, lives }) {
     on.hideHud();
     const last = mode === 'last';
     const humans = players.length;
@@ -193,7 +194,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     const hosting = last && mine;
     const again = dialog?.name === 'waiting';
     const active = again ? document.activeElement?.dataset : null;
-    const held = active?.cmd ? `[data-cmd="${active.cmd}"]` : active?.by ? `[data-by="${active.by}"]` : undefined;
+    const held = active?.cmd ? `[data-cmd="${active.cmd}"]` : active?.by ? `[data-step="${document.activeElement.parentElement.dataset.step}"] [data-by="${active.by}"]` : undefined;
     open('waiting', `
       <p class="stamp-label">${MODE_TITLE[mode]}</p>
       <h2 id="dlg-title">Your compartment</h2>
@@ -204,12 +205,14 @@ export function createScreens(root, { settings, items, on, hud }) {
         ${mine ? `<button type="button" data-cmd="listing" data-open="${!listed}">${listed ? 'Make it private' : 'Make it public'}</button>` : ''}</div>
       <ul class="roster ${last ? 'two' : ''}" aria-live="polite">${roster}</ul>
       ${hosting ? stepper('ai', 'AI passengers', ai, 0, max - humans) : ''}
+      ${!last || listed || !lives ? '' : hosting ? stepper('lives', 'Lives each', lives, 1, MAX_LIVES) : `<p class="small">${lives} ${lives === 1 ? 'life' : 'lives'} each. The host can change it.</p>`}
       ${last ? `<p class="small">${ai ? 'If someone leaves, an AI passenger takes their seat.' : 'No AI at this table. Anyone who leaves is out.'}</p>` : ''}
       ${hosting && humans >= 2 ? `<button type="button" class="primary" data-cmd="begin">Start with ${people(humans)}${ai ? ` and ${bots(ai)}` : ''}</button>` : ''}
       <p data-busy aria-live="polite">${!last ? `Waiting for your ${mode === 'duel' ? 'rival' : 'partner'} to join…`
     : humans < 2 ? 'Waiting for at least one more passenger…' : hosting ? 'Start now, or wait for more. With eight players it starts by itself.' : 'Waiting for the host to start…'}</p>
       <button type="button" data-cmd="quit">Leave the room</button>`, { onClose: () => on.quit(), focus: held });
     step('ai', on.fill);
+    step('lives', on.lives);
     const copy = sheet.querySelector('[data-cmd="copy"]');
     copy.addEventListener('click', async () => {
       try {
@@ -240,7 +243,7 @@ export function createScreens(root, { settings, items, on, hud }) {
         <li><b>Solo and co-op:</b> three parts, with 3, 4, then 5 lives. Lose one and you can run it again.</li>
         <li><b>Co-op:</b> you can hand items to your partner, and you can shoot them. Don’t.</li>
         <li><b>Duel:</b> best of three.</li>
-        <li><b>Last Ticket:</b> two to eight players, one round. 4 lives each, or 3 with five or more. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
+        <li><b>Last Ticket:</b> two to eight players, one round. 4 lives each, or 3 with five or more; the host of a private room can change that. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
         <li><b>Keys:</b> S yourself, the key on their plate for anyone else, 1–4 buy, Q W E R use, Z X C V emotes, H this page, Esc menu.</li>
       </ul></details>
       <button type="button" class="primary" data-cmd="close" data-focus>Close</button>`, { onClose: back || hide });

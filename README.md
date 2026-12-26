@@ -40,7 +40,7 @@ Choose Last Ticket, then "Play with people", and open a room; up to eight player
 when all eight seats are taken, or earlier when the host starts it (at least two players). There are no AI
 passengers unless the host adds them in the waiting room. With AI aboard, an AI passenger takes over for
 anyone who leaves; without, whoever leaves is out. Tables of five or more start with three lives each
-instead of four. When a game ends, it restarts once every connected player asks for a rematch.
+instead of four; in a private room the host can choose one to eight lives each. When a game ends, it restarts once every connected player asks for a rematch.
 On one computer use one tab per player.
 
 "Play alone" seats you with one to seven AI passengers.

@@ -92,6 +92,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     create(mode, name, open) { net.create(mode, name, open); },
     listing(open) { net.listing(open); },
     fill(ai) { net.fill(ai); },
+    lives(n) { net.lives(n); },
     join(code, name) { net.join(code, name); },
     act(action) { session.pending = true; net.act(action); },
     next() { net.next(); },
@@ -122,7 +123,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     Object.assign(session, { mode: m.mode, seat: m.seat, players: m.players, ai: m.ai });
     session.names = { con: 'The Conductor', ...Object.fromEntries(m.players.map((p) => [p.seat, p.name])) };
     session.bots = m.players.filter((p) => p.bot).map((p) => p.seat);
-    hooks.room({ code: m.code, mode: m.mode, seat: m.seat, players: m.players, host: m.host, max: m.max, public: m.public, ai: m.ai });
+    hooks.room({ code: m.code, mode: m.mode, seat: m.seat, players: m.players, host: m.host, max: m.max, public: m.public, ai: m.ai, lives: m.lives });
   });
   on('rooms', (m) => hooks.rooms(m.mode, m.rooms ?? []));
   // 'start' is always followed by 'events', which carries the same view plus what happened
