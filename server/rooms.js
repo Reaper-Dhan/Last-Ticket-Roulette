@@ -18,7 +18,7 @@ const secureRandom = () => randomInt(2 ** 32) / 2 ** 32;
 const ANIMATION_MS = {
   roundStart: 2000, loaded: 1800, restock: 500, turnStart: 500, chamber: 400, buy: 600, use: 800, give: 600,
   reveal: 900, eject: 900, swap: 900, heal: 700, coal: 700, badge: 600, silenced: 700,
-  fire: 1600, fare: 300, hurt: 900, out: 1200, nerve: 500, pass: 500, roundEnd: 2000, gameEnd: 2000,
+  fire: 1600, fare: 300, hurt: 900, out: 1200, pass: 500, roundEnd: 2000, gameEnd: 2000,
 };
 
 export function createRooms({ engine, ai, send, limits, timing }) {

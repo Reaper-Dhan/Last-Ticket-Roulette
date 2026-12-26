@@ -287,12 +287,6 @@ export const SFX = {
   out(k, t) {
     horns(k, t + 0.2, [110, 103.8], 0.5, 0.11, 1.8);
   },
-  nerve(k, t, o) {
-    const x = count(o.damage, 3);
-    // iron creeping as it warms
-    for (let i = 0; i < 2 + x; i++) metal(k, t + i * rand(0.09, 0.15), 1700 + i * 160, 0.06, 0.1, [1, 2.2]);
-    noise(k.v, k.white, { t, dur: 0.5 + x * 0.2, type: 'highpass', freq: 4800, gain: 0.03 * x, attack: 0.2, release: 0.3 });
-  },
   roundEnd(k, t, o) {
     if (o.winner === 'B') horns(k, t, [196, 185, 130.8], 0.36, 0.12, 1.8);
     else horns(k, t, [146.8, 220, 370], 0.22, 0.11, 1.8);
@@ -354,7 +348,7 @@ export const SFX = {
 export const TRIM = {
   roundStart: 1.38, loaded: 1.12, turnStart: 1.4, chamber: 1, buy: 1.91, use: 4.17,
   give: 1.62, reveal: 1.2, eject: 0.91, swap: 1.74, heal: 1.08, fare: 1.72,
-  hurt: 1.65, out: 1.16, nerve: 1.19, roundEnd: 1.5, gameEnd: 1.16, load: 2.19,
+  hurt: 1.65, out: 1.16, roundEnd: 1.5, gameEnd: 1.16, load: 2.19,
   cycle: 1.01, lift: 1.68, breath: 1.57, aim: 1.72, fork: 0.83, timetable: 1.68,
   brake: 1.68, thermos: 2.26, coal: 0.84, points: 0.71, badge: 1.72, whistle: 1.02,
   silenced: 0.95, hover: 3.55, click: 6.1, deny: 0.83, live: 1, blank: 1.6,

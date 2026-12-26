@@ -136,7 +136,7 @@ function autoplay(c, seed, done, errors, from = 0) {
   });
 }
 
-const VIEW_KEYS = ['mode', 'round', 'turn', 'phase', 'seats', 'lives', 'maxLives', 'fare', 'nerve', 'damage', 'coal', 'rack',
+const VIEW_KEYS = ['mode', 'round', 'turn', 'phase', 'seats', 'lives', 'maxLives', 'fare', 'coal', 'rack',
   'bag', 'badge', 'silenced', 'loadSize', 'shellIndex', 'blankLeft', 'liveLeft', 'score', 'winner', 'known'].sort();
 
 /** Reads every byte one client received and fails on anything its seat may not know. */

@@ -347,18 +347,18 @@ export function createScreens(root, { settings, items, on, hud }) {
       <ol class="steps">
         <li><p>The shotgun is loaded with 6 to 12 shells, some ${MARK.live} <b>live</b> and some ${MARK.blank} <b>blank</b>. You know how many of each, but not the order.</p></li>
         <li><p>On your turn, <b>shoot someone</b>: pick the plate by their head. Live takes a life. Then the turn passes.</p></li>
-        <li><p>Or <b>shoot yourself</b>, and keep the gun whatever happens. A blank pays a coin and makes your next hit take 1 more life. A live shell costs you 1 life.</p></li>
+        <li><p>Or <b>shoot yourself</b>, and keep the gun whatever happens. A blank pays you a coin. A live shell costs you a life.</p></li>
         <li><p>Spend coins in the <b>shop</b>, and use your items <b>before</b> you shoot. Last one alive wins.</p></li>
       </ol>
-      <p class="advice">More live shells than blanks? Shoot someone else. More blanks? Shoot yourself, until your next hit takes 3. Then stop, and shoot someone else.</p>
+      <p class="advice">Shoot yourself only when the next shell is almost surely blank: it is a free coin, and the gun stays yours. If you cannot tell, shoot someone else. The Tuning Fork tells you.</p>
       <ul class="items" aria-label="Items">${list}</ul>
       <details><summary>The finer points</summary><ul>
-        <li><b>Nerve:</b> each blank you fire at yourself adds 1 life to your next hit on someone else, up to 3 in all. It waits for you until that hit lands, or a Whistle breaks it. A shot at yourself never takes more than 1 life, unless there is a coal on it.</li>
+        <li><b>Damage:</b> a live shell takes 1 life. With a Hot Coal on it, it takes 2, whoever it hits, you included. Nothing else makes a shot hit harder.</li>
         <li><b>Coins:</b> a blank aimed at someone else pays <i>them</i> 1 coin. Everyone gets 1 whenever the shop is restocked: at each load, and again halfway through it.</li>
         <li><b>Items:</b> you can hold four.</li>
         <li><b>Solo and co-op:</b> three parts, with 3, 4, then 5 lives. Lose one and you can run it again.</li>
         <li><b>Co-op:</b> you can hand items to your partner, and you can shoot them. Don’t.</li>
-        <li><b>Duel:</b> best of three. Whoever goes second starts behind a Brass Badge.</li>
+        <li><b>Duel:</b> best of three.</li>
         <li><b>Full Carriage:</b> two to eight players, one round. 4 lives each, or 3 with five or more; the host of a private room can change that. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
         <li><b>Online:</b> you have 45 seconds for each move, and two minutes for the whole turn; then the gun goes on without you. Three turns missed in a row cost you your seat, except in co-op.</li>
         <li><b>Chat:</b> online you can write to your table, before, during and after the game. You can mute anyone, or turn chat off in Settings.</li>

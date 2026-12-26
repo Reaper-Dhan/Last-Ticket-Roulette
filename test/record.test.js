@@ -22,13 +22,17 @@ test('results keep streaks and give each stamp once', () => {
 test('only your own shots are counted', () => {
   const r = emptyRecord();
   const got = watch(r, [
-    { type: 'fire', by: 'p1', target: 'p1', kind: 'blank' }, { type: 'nerve', seat: 'p1', nerve: 2 },
-    { type: 'fire', by: 'p1', target: 'p2', kind: 'live' }, { type: 'hurt', seat: 'p2', amount: 3 },
+    { type: 'fire', by: 'p1', target: 'p1', kind: 'blank' }, { type: 'fire', by: 'p1', target: 'p1', kind: 'blank' },
+    { type: 'fire', by: 'p1', target: 'p2', kind: 'live' }, { type: 'hurt', seat: 'p2', amount: 2 }, { type: 'turnStart', seat: 'p2' },
     { type: 'fire', by: 'p2', target: 'p2', kind: 'blank' }, { type: 'fire', by: 'p2', target: 'p1', kind: 'live' }, { type: 'hurt', seat: 'p1', amount: 1 },
     { type: 'fire', by: 'p1', target: 'p1', kind: 'live' }, { type: 'hurt', seat: 'p1', amount: 1 },
   ], 'p1');
   assert.deepEqual(got, ['nerve', 'heavy']);
-  assert.deepEqual([r.blanks, r.taken], [1, 3]);
+  assert.deepEqual([r.blanks, r.taken], [2, 2]);
+  const other = emptyRecord();
+  const blank = { type: 'fire', by: 'p1', target: 'p1', kind: 'blank' };
+  assert.deepEqual([watch(other, [blank, { type: 'turnStart', seat: 'p2' }], 'p1'), watch(other, [blank], 'p1')], [[], []], 'a turn apart is not in a row');
+  assert.deepEqual(watch(other, [blank], 'p1'), ['nerve'], 'and moves arrive one by one');
 });
 
 test('a record saved by an older version is filled in', () => {

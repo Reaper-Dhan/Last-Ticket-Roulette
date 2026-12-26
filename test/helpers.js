@@ -11,7 +11,7 @@ export const teamOf = (mode, seat) => (MODES[mode].teams.A.includes(seat) ? 'A' 
 
 /**
  * A sensible passenger: heals, listens with the fork, coals a sure live shell,
- * gambles on themselves when a blank is the better bet and there is nerve to gain, and in co-op picks on the Conductor.
+ * gambles on themselves only when a blank is nearly sure, as the rules page advises, and in co-op picks on the Conductor.
  */
 export function sensiblePolicy(view, legal) {
   const me = view.turn;
@@ -36,7 +36,7 @@ export function sensiblePolicy(view, legal) {
     const coal = get('coal');
     if (coal) return coal;
   }
-  return shoot(p === 0 || (p < 0.5 && view.damage < 3 && view.lives[me] > 1) ? me : favourite(view, me));
+  return shoot(p === 0 || (p <= 0.25 && view.lives[me] > 1) ? me : favourite(view, me));
 }
 
 // Duel and co-op have one foe; in Full Carriage go for the weakest, then whoever last aimed here.

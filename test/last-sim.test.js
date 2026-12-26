@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, ITEMS } from '../src/engine.js';
-import { lcg, playRound, aiPolicy, sensiblePolicy, randomPolicy } from './helpers.js';
+import { liveChance } from '../src/ai.js';
+import { lcg, playRound, aiPolicy, sensiblePolicy, randomPolicy, shoot } from './helpers.js';
 
 const SEATS = ['p1', 'p2', 'p3', 'p4'];
 const living = (s) => SEATS.filter((x) => s.lives[x] > 0);
@@ -76,4 +77,27 @@ test('balance: a sensible human against three AIs wins 27-35% and is not ganged 
   t.diagnostic(`human wins ${((100 * wins) / N).toFixed(1)}%; aimed at ${(aimed / fair).toFixed(2)}x an even share`);
   assert.ok((100 * wins) / N >= 27 && (100 * wins) / N <= 35);
   assert.ok(Math.abs(aimed / fair - 1) <= 0.1);
+});
+
+test('the advice on the rules page pays: shoot yourself when a blank is nearly sure, not on even odds', (t) => {
+  const N = 2000;
+  const wins = (cut) => {
+    let won = 0;
+    for (let i = 0; i < N; i++) {
+      const g = createGame({ mode: 'last', seed: 700000 + i });
+      g.start();
+      const human = SEATS[i % 4];
+      const ai = aiPolicy(lcg(i + 9));
+      const gambler = (view, legal) => {
+        const p = liveChance(view);
+        return p > 0.25 && p < cut && view.lives[human] > 1 && sensiblePolicy(view, legal).type === 'shoot' ? shoot(human) : sensiblePolicy(view, legal);
+      };
+      playRound(g, (s) => (s === human ? gambler : ai));
+      if (g.state.winnerSeat === human) won++;
+    }
+    return (100 * won) / N;
+  };
+  const [advised, gambling] = [wins(0), wins(0.5)];
+  t.diagnostic(`as advised ${advised.toFixed(1)}%, gambling on even odds ${gambling.toFixed(1)}%`);
+  assert.ok(advised > gambling + 5);
 });

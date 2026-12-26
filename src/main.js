@@ -333,7 +333,7 @@ async function boot() {
   function tension(view) {
     const values = Object.values(view.lives ?? {}).filter((n) => n > 0);
     const low = values.includes(1) ? 0.6 : values.includes(2) ? 0.35 : 0.1;
-    attempt(() => audio?.setTension(Math.min(1, low + ((view.damage ?? 1) - 1) * 0.15 + view.round * 0.1)));
+    attempt(() => audio?.setTension(Math.min(1, low + (view.coal ? 0.15 : 0) + view.round * 0.1)));
   }
 
   // the player's own heart: how many lives are left to them, and whether the gun is on them

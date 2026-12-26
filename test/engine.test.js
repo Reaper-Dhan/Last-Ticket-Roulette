@@ -37,10 +37,10 @@ test('start: events, starting values, load composition in every mode', () => {
       for (let seed = 0; seed < 150; seed++) {
         const g = createGame({ mode, seed, round });
         const ev = g.start();
-        assert.deepEqual(types(ev), ['roundStart', 'loaded', ...(mode === 'duel' ? ['badge'] : []), 'turnStart', 'chamber']);
+        assert.deepEqual(types(ev), ['roundStart', 'loaded', 'turnStart', 'chamber']);
         const s = g.state;
         assert.equal(s.turn, ev.at(-2).seat);
-        for (const seat of s.seats) assert.equal(s.badge[seat], mode === 'duel' && seat !== s.turn, 'a badge for going second');
+        for (const seat of s.seats) assert.equal(s.badge[seat], false);
         if (mode !== 'duel') assert.equal(s.turn, 'p1');
         for (const seat of s.seats) {
           const extra = mode === 'coop' && seat === 'con' ? ROUNDS[round].conExtra : 0;
@@ -59,14 +59,13 @@ test('start: events, starting values, load composition in every mode', () => {
   }
 });
 
-test('blank at yourself: fare, nerve, turn kept', () => {
+test('blank at yourself: fare, turn kept', () => {
   const g = rig(['blank']);
   const ev = g.act('p1', shoot('p1'));
-  assert.deepEqual(types(ev), ['fire', 'fare', 'nerve', 'chamber']);
+  assert.deepEqual(types(ev), ['fire', 'fare', 'chamber']);
   assert.deepEqual(ev[0], { type: 'fire', by: 'p1', target: 'p1', kind: 'blank' });
   assert.equal(g.state.turn, 'p1');
   assert.equal(g.state.fare.p1, 3);
-  assert.deepEqual([g.state.nerve, g.state.damage], [{ p1: 1, con: 0 }, 2]);
 });
 
 test('blank at another: they gain fare, turn passes', () => {
@@ -77,43 +76,29 @@ test('blank at another: they gain fare, turn passes', () => {
   assert.equal(g.state.turn, 'con');
 });
 
-test('live shot at another: nerve is spent, turn passes', () => {
+test('live shot at another: one life, turn passes', () => {
   const g = rig(['live']);
-  g.state.nerve.p1 = 1;
-  g.state.damage = 2;
   const ev = g.act('p1', shoot('con'));
-  assert.deepEqual(types(ev), ['fire', 'hurt', 'nerve', 'turnStart', 'chamber']);
-  assert.deepEqual(ev[1], { type: 'hurt', seat: 'con', amount: 2, warded: false });
-  assert.deepEqual([g.state.nerve.p1, g.state.damage, g.state.turn], [0, 1, 'con']);
+  assert.deepEqual(types(ev), ['fire', 'hurt', 'turnStart', 'chamber']);
+  assert.deepEqual(ev[1], { type: 'hurt', seat: 'con', amount: 1, warded: false });
+  assert.equal(g.state.turn, 'con');
 });
 
-test('live shot at yourself: one life whatever your nerve, which stays, and so does the gun', () => {
+test('live shot at yourself: one life, and the gun stays', () => {
   const g = rig(['live']);
-  g.state.nerve.p1 = 2;
-  g.state.damage = 3;
   const ev = g.act('p1', shoot('p1'));
   assert.deepEqual(types(ev), ['fire', 'hurt', 'chamber']);
   assert.equal(ev[1].amount, 1);
-  assert.deepEqual([g.state.nerve.p1, g.state.damage, g.state.turn], [2, 3, 'p1']);
+  assert.equal(g.state.turn, 'p1');
 });
 
-test('nerve makes a hit take three lives at most, is kept through misses, and is each seat\'s own', () => {
-  const g = rig(['blank', 'blank', 'blank', 'blank'], { round: 2 });
-  for (const [nerve, damage] of [[1, 2], [2, 3], [2, 3]]) {
-    g.act('p1', shoot('p1'));
-    assert.deepEqual([g.state.nerve.p1, g.state.damage], [nerve, damage]);
+test('only a coal makes a shell hit harder: blanks at yourself never do', () => {
+  for (const [coal, amount] of [[false, 1], [true, 2]]) {
+    const g = rig(['blank', 'blank', 'blank', 'live'], { round: 2 });
+    for (let i = 0; i < 3; i++) g.act('p1', shoot('p1'));
+    if (coal) { give(g, 'coal'); use(g); }
+    assert.equal(g.act('p1', shoot('con')).find((e) => e.type === 'hurt').amount, amount);
   }
-  const ev = g.act('p1', shoot('con'));
-  assert.equal(ev.find((e) => e.type === 'turnStart').damage, 1);
-  assert.deepEqual([g.state.nerve, g.state.damage, g.state.turn], [{ p1: 2, con: 0 }, 1, 'con']);
-});
-
-test('a whistle breaks nerve', () => {
-  const g = rig(['blank']);
-  g.state.nerve.con = 2;
-  give(g, 'whistle');
-  assert.deepEqual(use(g).slice(1), [{ type: 'silenced', seat: 'con' }, { type: 'nerve', seat: 'con', nerve: 0, damage: 1 }]);
-  assert.deepEqual([g.state.nerve.con, g.state.damage], [0, 1]);
 });
 
 test('empty gun reloads; turn is kept or passed as usual, fare +1, rack refilled', () => {
@@ -124,7 +109,7 @@ test('empty gun reloads; turn is kept or passed as usual, fare +1, rack refilled
     g.state.blankLeft = 1;
     g.state.rack = [null, 'fork', null, null];
     const ev = g.act('p1', shoot(keep ? 'p1' : 'con'));
-    const want = ['fire', 'fare', ...(keep ? ['nerve'] : []), 'loaded', 'fare', 'fare', ...(keep ? [] : ['turnStart']), 'chamber'];
+    const want = ['fire', 'fare', 'loaded', 'fare', 'fare', ...(keep ? [] : ['turnStart']), 'chamber'];
     assert.deepEqual(types(ev), want);
     assert.equal(g.state.turn, keep ? 'p1' : 'con');
     assert.equal(g.state.shellIndex, 0);
@@ -152,7 +137,7 @@ test('the trolley restocks the rack and pays 1 fare once, halfway through the lo
 test('fare is capped at 9', () => {
   const g = rig(['blank']);
   g.state.fare.p1 = 9;
-  assert.deepEqual(types(g.act('p1', shoot('p1'))), ['fire', 'nerve', 'chamber']);
+  assert.deepEqual(types(g.act('p1', shoot('p1'))), ['fire', 'chamber']);
   assert.equal(g.state.fare.p1, 9);
 });
 
@@ -481,7 +466,7 @@ test('a given rng drives every draw, and neither it nor a seed reaches state, vi
 });
 
 test('privacy: state, views and events never carry hidden order or another seat\'s knowledge', () => {
-  const stateKeys = ['mode', 'score', 'round', 'turn', 'phase', 'seats', 'lives', 'maxLives', 'fare', 'nerve', 'damage', 'coal',
+  const stateKeys = ['mode', 'score', 'round', 'turn', 'phase', 'seats', 'lives', 'maxLives', 'fare', 'coal',
     'rack', 'bag', 'badge', 'silenced', 'loadSize', 'shellIndex', 'blankLeft', 'liveLeft', 'winner'].sort();
   for (const mode of ['solo', 'duel', 'coop']) {
     for (let seed = 0; seed < 150; seed++) {

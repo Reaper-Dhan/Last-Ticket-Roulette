@@ -100,14 +100,14 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   selfPlate.castShadow = selfPlate.receiveShadow = true;
   root.add(selfPlate);
 
-  // nerve: three little coal sockets, lit ones say how much a hit takes from whoever holds the gun
+  // two little coal sockets: the lit ones say how many lives the next live shell takes
   const chargeGroup = new THREE.Group();
   const chargeCoals = [];
   const coalGeo = new THREE.IcosahedronGeometry(0.017, 0);
-  slab(chargeGroup, iron, 0.17, 0.01, 0.052, 0, 0.005, 0);
-  for (let i = 0; i < 3; i++) {
+  slab(chargeGroup, iron, 0.125, 0.01, 0.052, 0, 0.005, 0);
+  for (let i = 0; i < 2; i++) {
     const m = new THREE.Mesh(coalGeo, std({ color: 0x141112, roughness: 0.8, flatShading: true }));
-    m.position.set((i - 1) * 0.052, 0.022, 0);
+    m.position.set((i - 0.5) * 0.056, 0.022, 0);
     chargeGroup.add(m);
     chargeCoals.push(m);
   }
@@ -493,13 +493,13 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
 
   // ---------- the visual model ----------
   const v = {
-    size: 0, index: 0, known: [], spent: [], coal: false, damage: 1, turn: 'p1',
+    size: 0, index: 0, known: [], spent: [], coal: false, turn: 'p1',
     rack: [null, null, null, null], bag: {}, lives: {}, max: {}, fare: {}, badge: {}, silenced: {}, out: {},
   };
 
   // What the title screen shows before there is a game.
   const demo = () => ({
-    turn: mine, phase: 'play', seats: seatsNow(), damage: 2, coal: false, loadSize: 12, shellIndex: 2,
+    turn: mine, phase: 'play', seats: seatsNow(), coal: false, loadSize: 12, shellIndex: 2,
     rack: ['thermos', 'brake', 'whistle', 'fork'],
     bag: Object.fromEntries(seatsNow().map((s, i) => [s, i ? ['timetable', 'coal'] : ['points', 'badge', 'thermos']])),
     lives: Object.fromEntries(seatsNow().map((s) => [s, 3])), maxLives: Object.fromEntries(seatsNow().map((s) => [s, 3])),
@@ -511,7 +511,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     v.turn = s.turn;
     v.size = s.loadSize ?? 0;
     v.index = s.shellIndex ?? 0;
-    v.damage = s.damage || 1;
     v.coal = !!s.coal;
     v.rack = [0, 1, 2, 3].map((i) => s.rack?.[i] ?? null);
     for (const seat of seatsNow()) {
@@ -580,7 +579,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     else railRod.position.set(L.rack(0).x + 0.075, TABLE_Y + 0.05, (L.rack(0).z + L.rack(3).z) / 2);
     selfPlate.position.copy(L.self).y += 0.007;
     chargeGroup.position.copy(L.charge);
-    setDamage(v.damage);
     for (let i = 0; i < Math.max(12, spentObjs.length); i++) {
       if (i < v.index && v.spent[i]) spentEntry(i, v.spent[i]);
       else dropSpent(i);
@@ -604,15 +602,17 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     }
     setPose(restPose());
     gun.visible = true;
-    gunData.setCoal?.(v.coal);
-    gunData.setHeat?.((v.damage - 1) / 2);
+    setCoal(v.coal);
     refreshMarks();
   }
 
-  function setDamage(d) {
-    v.damage = d;
+  /** A coal on the chambered shell: in the breech, along the barrel and in its socket. */
+  function setCoal(there) {
+    v.coal = there;
+    gunData.setCoal?.(there);
+    gunData.setHeat?.(there ? 0.6 : 0);
     chargeCoals.forEach((m, i) => {
-      const on = i < d;
+      const on = i < (there ? 2 : 1);
       m.material.emissive.setHex(on ? (i ? 0xd8382b : 0xc8641e) : 0x000000);
       m.material.emissiveIntensity = on ? 1.7 : 0;
       m.scale.setScalar(on ? 1.1 : 0.8);
@@ -899,7 +899,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       clearSpent();
       wipe();
       spectate(false);
-      v.known = []; v.size = 0; v.index = 0; v.damage = 1; v.coal = false;
+      v.known = []; v.size = 0; v.index = 0; setCoal(false);
       v.rack = [null, null, null, null];
       for (const seat of seatsNow()) {
         v.bag[seat] = []; v.badge[seat] = v.silenced[seat] = v.out[seat] = false;
@@ -921,8 +921,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
 
     async loaded(e, view, ok) {
       clearSpent();
-      v.size = e.size; v.index = 0; v.known = Array(e.size).fill(null); v.coal = false;
-      gunData.setCoal?.(false);
+      v.size = e.size; v.index = 0; v.known = Array(e.size).fill(null);
+      setCoal(false);
       v.rack = [0, 1, 2, 3].map((i) => e.rack?.[i] ?? v.rack[i]);
       refreshMarks();
       const fresh = v.rack.map((id, i) => (id && rackObjs[i]?.userData.id !== id ? i : -1)).filter((i) => i >= 0);
@@ -1004,8 +1004,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       v.turn = e.seat;
       const role = roleOf(e.seat);
       v.silenced[e.seat] = !!e.blocked;
-      setDamage(e.damage ?? 1);
-      gunData.setHeat?.((v.damage - 1) / 2);
       if (roles[role]) hushMarks[role].visible = !!e.blocked;
       for (const r of OTHERS) {
         if (!roles[r] || v.out[roles[r]]) continue;
@@ -1130,8 +1128,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
 
     async eject(e, view, ok) {
       const i = v.index;
-      v.coal = false;
-      gunData.setCoal?.(false);
+      setCoal(false);
       world.kick(0.15);
       cycleGun();
       await tweens.wait(0.2);
@@ -1145,8 +1142,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     async swap(e, view, ok) {
       const i = v.index, j = v.size - 1;
       if (i >= j) return;
-      v.coal = false;
-      gunData.setCoal?.(false);
+      setCoal(false);
       [v.known[i], v.known[j]] = [v.known[j], v.known[i]];
       held = true; refreshMarks();
       const at = (dx) => V(L.gun.x + dx, TABLE_Y + 0.14, L.gun.z + 0.05);
@@ -1173,8 +1169,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
 
     async coal(e, view, ok) {
       const at = gun.localToWorld(V(0, 0.08, -0.06));
-      v.coal = true;
-      gunData.setCoal?.(true);
+      setCoal(true);
       fx.scatter(at, { n: 24, color: 0xff7a22, speed: 0.5, gravity: 0.6, dur: 0.8 });
       fx.smoke(at, { color: 0x6b6460, n: 7, size: 0.1 });
       await tweens.wait(0.7);
@@ -1291,8 +1286,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
         if (!ok()) return;
         rig.shake(0.35);
         cue('drop');
-        v.index = i + 1; v.known[i] = kind; v.coal = false;
-        gunData.setCoal?.(false);
+        v.index = i + 1; v.known[i] = kind;
+        setCoal(false);
         rig.push(0);
         held = false; refreshMarks();
         await tweens.wait(dies ? 0.5 : 0.25);
@@ -1321,8 +1316,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       // lowered, levered, the case rolls onto the table
       v.index = i + 1;
       v.known[i] = kind;
-      v.coal = false;
-      gunData.setCoal?.(false);
+      setCoal(false);
       tweens.run(0.4, (k) => rig.push((atMe ? 1.5 : 0.6) * (1 - k)));
       fadeHush(restHush(), 0.5);
       if (c) {
@@ -1385,19 +1379,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       setLives(e.seat, 0, true);
       world.kick(0.5);
       await goDark(e.seat, view);
-    },
-
-    async nerve(e) {
-      if (e.seat !== v.turn) return; // whistled away while somebody else has the gun
-      const rose = e.damage > v.damage;
-      setDamage(e.damage);
-      gunData.setHeat?.((e.damage - 1) / 2);
-      if (rose) {
-        const at = chargeGroup.position.clone().add(V(0, 0.04, 0));
-        fx.scatter(at, { n: 16, color: 0xff7a22, speed: 0.45, gravity: 0.3 });
-        fx.smoke(muzzleWorld(), { n: 6, size: 0.1, color: 0x6b6460 });
-        await tweens.wait(0.55);
-      } else await tweens.wait(0.2);
     },
 
     async roundEnd(e) {
@@ -1632,7 +1613,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
         fx.smoke(c.head.clone().addScaledVector(d, 0.16).add(V(0, -0.1, 0)), { dir: d, n: 5, size: 0.1, dur: 2.2, color: 0xb8cbd6, rise: 0.08, spread: 0.04, alpha: 0.16 });
       }
     }
-    chargeCoals.forEach((m, i) => { if (i < v.damage) m.material.emissiveIntensity = 1.5 + Math.sin(t * 5 + i * 2) * 0.35; });
+    chargeCoals.forEach((m, i) => { if (i < (v.coal ? 2 : 1)) m.material.emissiveIntensity = 1.5 + Math.sin(t * 5 + i * 2) * 0.35; });
     const role = roles[roleOf(v.turn)] ? roleOf(v.turn) : 'near';
     const at = L.case[role](1).lerp(L.case[role](2), 0.5);
     turnPool.position.set(at.x, TABLE_Y + 0.013, at.z);
@@ -1645,7 +1626,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   // what is on the table right now (tooling)
   function snapshot() {
     return {
-      mine, gameMode, size: v.size, index: v.index, damage: v.damage, known: [...v.known], spent: [...v.spent],
+      mine, gameMode, size: v.size, index: v.index, coal: v.coal, known: [...v.known], spent: [...v.spent],
       rack: rackObjs.map((o) => o?.userData.id ?? null),
       cases: Object.fromEntries(seatsNow().map((s) => [s, bagObjs[roleOf(s)].filter(Boolean).map((o) => o.userData.id)])),
       lives: Object.fromEntries(seatsNow().map((s) => [s, tickets[roleOf(s)]?.obj.userData.count?.()])),

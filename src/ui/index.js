@@ -307,7 +307,6 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     if (table.offline?.[seat]) tags.push(['bad', 'Reconnecting']);
     if (s.badge?.[seat]) tags.push(['good', 'Shielded']);
     if (s.silenced?.[seat]) tags.push(['bad', 'No items']);
-    if (n > 0 && s.nerve?.[seat]) tags.push(['hot', `Hits for ${1 + s.nerve[seat]}`]);
     return { n, max: Math.max(n, s.maxLives?.[seat] ?? n), tags, active: s.turn === seat && s.phase === 'play' };
   }
   const tagHtml = (tags) => tags.map(([k, t]) => `<em class="${k}">${t}</em>`).join('');
@@ -497,7 +496,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     b.hidden = !can;
     b.classList.toggle('armed', armed === table.seat);
     q('b', b).textContent = armed === table.seat ? 'Confirm: shoot yourself' : 'Shoot yourself';
-    q('small', b).textContent = (disp?.damage ?? 1) < 3 ? 'You keep the gun. Blank: your next hit takes 1 more' : 'Your hits are as hard as they get. Only a coin to gain';
+    q('small', b).textContent = 'You keep the gun, and a blank pays you a coin';
   }
 
   function render() {
@@ -515,11 +514,11 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       const what = k || 'unknown';
       return `<li class="${gone ? 'gone' : ''} ${i === s.shellIndex ? 'now' : ''}" aria-label="Shell ${i + 1}${i === s.shellIndex ? ', chambered' : ''}${gone ? ', spent' : ''}: ${what}">${MARK[what]}</li>`;
     }).join('');
-    const damage = (s.damage ?? 1) + (s.coal ? 1 : 0);
+    const damage = s.coal ? 2 : 1;
     const dmg = q('[data-damage]');
     dmg.innerHTML = `<b>−${damage}</b> per hit`;
     dmg.classList.toggle('hot', damage > 1);
-    dmg.title = (s.damage ?? 1) >= 3 ? 'As hard as it gets' : 'Every blank fired at yourself makes your next hit take 1 more life';
+    dmg.title = s.coal ? 'There is a Hot Coal on the next shell' : 'A Hot Coal makes the next shell take 2';
     const assist = q('[data-assist]');
     assist.hidden = !settings.assist || !s.loadSize;
     if (!assist.hidden) {
@@ -620,10 +619,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function contextHint() {
     const s = disp;
     if (!guiding || !s || !myTurn()) return;
-    if (hint('first', 'More live shells left than blanks? Shoot someone else. More blanks? Shoot yourself: you keep the gun, and a blank makes your next hit stronger, up to 3 lives.')) return;
+    if (hint('first', 'Not sure what the next shell is? Shoot someone else. Almost sure it is blank? Shoot yourself: you keep the gun, and earn a coin.')) return;
     if (partner() && hint('mate', 'You and your partner win or lose together. You can hand them your items.')) return;
-    if (s.damage >= 3 && hint('full', 'Your next hit takes 3 lives, and that is the most. Another shot at yourself can only cost you: shoot someone else now.')) return;
-    if (s.damage > 1 && hint('nerve', `You held your nerve. Your next hit on someone else takes ${s.damage} lives, whenever it lands.`)) return;
+    if (s.coal && hint('coal', 'There is a coal on the next shell: if it is live it takes 2 lives, so do not point it at yourself.')) return;
     if (s.lives?.[table.seat] === 1 && hint('low', 'One life left: a live shell fired at yourself would put you out.')) return;
     if (s.bag?.[table.seat]?.length && hint('use', 'Use your items before you shoot. Using one does not end your turn.')) return;
     if (s.rack?.some((id) => id && items[id]?.cost <= s.fare[table.seat])) hint('buy', 'You have enough coins to buy something from the shop. Hover or hold an item to read what it does.');
@@ -670,7 +668,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         if (view.seats) s.seats = [...view.seats];
         const max = typeof e.lives === 'object' ? { ...e.lives } : view.maxLives;
         Object.assign(s, {
-          round: e.round, phase: 'play', lives: { ...max }, maxLives: max, nerve: {}, damage: 1, coal: false, known: [], loadSize: 0, shellIndex: 0, liveLeft: 0, blankLeft: 0,
+          round: e.round, phase: 'play', lives: { ...max }, maxLives: max, coal: false, known: [], loadSize: 0, shellIndex: 0, liveLeft: 0, blankLeft: 0,
           bag: Object.fromEntries(seats().map((id) => [id, []])), badge: {}, silenced: {}, rack: [null, null, null, null],
           fare: Object.fromEntries(seats().map((id) => [id, 2])),
         });
@@ -695,7 +693,6 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         break;
       case 'turnStart':
         s.turn = e.seat;
-        s.damage = e.damage ?? 1;
         s.silenced[e.seat] = !!e.blocked;
         if (!mine(e.seat)) { notice(`${nameOf(e.seat)} takes the gun.`); pause = 450; }
         break;
@@ -752,7 +749,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         notice('The chambered shell and the last shell change places.');
         break;
       }
-      case 'coal': s.coal = true; notice('The chambered shell will hit harder, if it is live.'); break;
+      case 'coal': s.coal = true; notice('A Hot Coal: the next shell takes 2 lives, if it is live.'); break;
       case 'badge': s.badge[e.seat] = true; notice(`${verb(e.seat, 'are', 'is')} behind the Brass Badge.`); break;
       case 'silenced':
         s.silenced[e.seat] = true;
@@ -771,7 +768,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         s.coal = false;
         const at = e.target === e.by ? (mine(e.by) ? 'yourself' : e.by === 'con' ? 'himself' : 'their own seat') : obj(e.target);
         notice(`${verb(e.by, 'fire', 'fires')} at ${at}: ${e.kind.toUpperCase()}.`, e.kind);
-        if (e.kind === 'blank') splash('blank', 'Blank', e.by === e.target ? (mine(e.by) ? 'You keep the gun, and your nerve.' : `${nameOf(e.by)} keeps the gun.`) : `${nameOf(e.target)} ${mine(e.target) ? 'are' : 'is'} safe.`);
+        if (e.kind === 'blank') splash('blank', 'Blank', e.by === e.target ? (mine(e.by) ? 'You keep the gun, and earn a coin.' : `${nameOf(e.by)} keeps the gun.`) : `${nameOf(e.target)} ${mine(e.target) ? 'are' : 'is'} safe.`);
         // never leave the line from an earlier shot standing over this one
         if (e.kind === 'blank') say(e.by === e.target ? (e.by === 'con' ? 'conClick' : 'selfClick') : 'click');
         else q('[data-caption]').textContent = '';
@@ -795,18 +792,6 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         break;
       }
       case 'out': s.lives[e.seat] = 0; outs.push(e.seat); notice(e.left ? `${nameOf(e.seat)} left the train, and is out.` : `${verb(e.seat, 'are', 'is')} out.`); if (e.seat !== 'con') say('out'); pause = 800; break;
-      case 'nerve': {
-        const rose = e.nerve > (s.nerve[e.seat] ?? 0);
-        const broken = !rose && e.seat !== s.turn;
-        s.nerve[e.seat] = e.nerve;
-        if (e.seat === s.turn) s.damage = e.damage;
-        if (rose) {
-          notice(`${verb(e.seat, 'hold your', 'holds their')} nerve: the next hit takes ${e.damage}.`);
-          if (Math.random() < 0.5) say('nerve');
-        } else if (broken) notice(`${verb(e.seat, 'lose your', 'loses their')} nerve.`);
-        pause = rose || broken ? 450 : 0;
-        break;
-      }
       case 'pass': notice(`${verb(e.seat, 'run', 'runs')} out of time. The gun moves on.`); pause = 500; break;
       case 'roundEnd': {
         s.phase = 'roundOver';
@@ -912,7 +897,6 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         disp.bag ??= {};
         disp.badge ??= {};
         disp.silenced ??= {};
-        disp.nerve ??= {};
       }
       if (nextLegal !== undefined) legal = nextLegal;
       render();

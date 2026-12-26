@@ -3,10 +3,10 @@
 
 /** Skill per mode and round, 0..1, tuned by simulation (test/sim.test.js). */
 export const ROUND_SKILL = Object.freeze({
-  solo: Object.freeze([0.71, 0.7, 0.71]),
+  solo: Object.freeze([0.62, 0.65, 0.69]),
   duel: Object.freeze([0.7, 0.7, 0.7]),
-  coop: Object.freeze([0.71, 0.92, 0.89]),
-  last: Object.freeze([0.15]),
+  coop: Object.freeze([0.67, 0.8, 0.81]),
+  last: Object.freeze([0.7]),
 });
 
 /** Chance the chambered shell is live, from the announced counts and what `view.known` holds. */
@@ -23,7 +23,10 @@ export function liveChance(view) {
   return unknown ? Math.min(1, Math.max(0, (view.liveLeft - knownLive) / unknown)) : 0;
 }
 
-const hit = (view, seat, damage = view.damage + (view.coal ? 1 : 0)) =>
+const CARELESS = 0.7; // how far the least skilled will push their luck
+const KEEP = 0.4; // what holding on to the gun is worth, against the shot it stands for
+
+const hit = (view, seat, damage = view.coal ? 2 : 1) =>
   Math.min(view.lives[seat], Math.max(0, damage - (view.badge[seat] ? 1 : 0)));
 
 // Worth of a live shell landing on `seat`, in rough "lives": the last one counts most.
@@ -54,7 +57,8 @@ function pickRival(view, me, foes, rng) {
 }
 
 function plan(view, legal, me, skill, rng) {
-  const sharp = () => rng() < (view.mode === 'last' ? 0.45 : 0.03 + 0.97 * skill * skill);
+  // Every item is one more thing to sit through: at a big table they use fewer.
+  const sharp = () => rng() < (view.mode === 'last' ? (view.seats.length < 7 ? 0.55 : 0.45) : 0.03 + 0.97 * skill * skill);
   const coop = view.mode === 'coop';
   const mine = view.bag[me];
   const allies = coop && me !== 'con' ? ['p1', 'p2'] : [me];
@@ -99,15 +103,12 @@ function plan(view, legal, me, skill, rng) {
   if (!sure) p = Math.min(1, Math.max(0, p + (rng() - 0.5) * (1 - skill) * 0.9));
 
   const fare = (seat) => (view.fare[seat] < 9 ? 0.3 : 0);
-  // A shot at myself keeps the gun, and a blank adds a life to my next hit, whenever that lands.
-  const own = 1 + (view.coal ? 1 : 0);
-  const gain = view.damage < 3 && view.lives[foe] > view.damage ? 0.95 : 0;
-  const spent = 0.95 * (view.damage - 1);
+  // A shot at myself keeps the gun, and a blank pays.
   const after = (live) => (shellsLeft < 2 ? 0.45 : Math.max(0, Math.min(1, (view.liveLeft - live) / (shellsLeft - 1))));
-  const next = (live) => after(live) * worth(view, foe, 1);
-  const selfValue = (1 - p) * (fare(me) + gain + next(0))
-    + p * ((view.lives[me] > hit(view, me, own) ? next(1) : 0) - worth(view, me, own));
-  const foeValue = p * (worth(view, foe) - spent) - (1 - p) * (fare(foe) + 0.15);
+  const next = (live) => KEEP * after(live) * worth(view, foe, 1);
+  const selfValue = (1 - p) * (fare(me) + next(0))
+    + p * ((view.lives[me] > hit(view, me) ? next(1) : 0) - worth(view, me));
+  const foeValue = p * worth(view, foe) - (1 - p) * (fare(foe) + 0.15);
 
   if (p === 1 && !view.coal && view.lives[foe] > hit(view, foe) && sharp()) {
     const coal = get('coal');
@@ -127,7 +128,7 @@ function plan(view, legal, me, skill, rng) {
     const badge = get('badge');
     if (badge) return badge;
   }
-  if ((view.nerve[foe] || (view.bag[foe].length + view.fare[foe] >= 3 && rng() < 0.6)) && sharp()) {
+  if (view.bag[foe].length + view.fare[foe] >= 3 && rng() < 0.6 && sharp()) {
     const whistle = get('whistle', foe) ?? buy('whistle');
     if (whistle && (whistle.type === 'use' || !mine.includes('whistle'))) return whistle;
   }
@@ -139,13 +140,10 @@ function plan(view, legal, me, skill, rng) {
   let self = selfValue >= foeValue;
   if (p === 0) self = true;
   if (p === 1) self = false;
-  // A careless player keeps gambling on themselves for nerve. Once there is no more to gain nobody does:
-  // it would only cost lives, and keep the whole table waiting.
-  const full = view.damage >= 3;
-  if (!sure && !full && view.lives[me] > 1 && p < (1 - skill) * 0.95) self = true;
+  // A careless player gambles on themselves for the coin.
+  if (!sure && view.lives[me] > 1 && p < (1 - skill) * CARELESS) self = true;
   // Now and then, a whim.
   if (!sure && rng() < (1 - skill) * 0.25) self = !self;
-  if (!sure && full) self = false;
   const target = self ? me : foe;
   return legal.find((a) => a.type === 'shoot' && a.target === target);
 }

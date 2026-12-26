@@ -7,8 +7,8 @@ export const STAMPS = {
   pair: ['Two tickets', 'Beat the Conductor in co-op'],
   rival: ['Double booking', 'Win a duel'],
   crowd: ['Standing room only', 'Win Full Carriage at a table of eight'],
-  nerve: ['Steady hands', 'Fire two blanks at yourself before your next hit'],
-  heavy: ['Express delivery', 'Take three lives with one shell'],
+  nerve: ['Steady hands', 'Fire two blanks at yourself in one turn'],
+  heavy: ['Express delivery', 'Take two lives with one shell'],
   thread: ['By a thread', 'Win with one life left'],
   spotless: ['Not a scratch', 'Win Full Carriage without losing a life'],
   streak: ['Regular traveller', 'Win five games in a row'],
@@ -32,18 +32,24 @@ export function stamp(record, id) {
   return [id];
 }
 
+const steady = new WeakMap(); // record -> blanks at yourself, one after the other, in the turn under way
 /** Counts what `seat` did in a batch of events. Returns the stamps it earned. */
 export function watch(record, events, seat) {
   const got = [];
   let shot = null;
   for (const e of events) {
-    if (e.type === 'fire') {
+    if (e.type === 'turnStart') steady.delete(record);
+    else if (e.type === 'fire') {
       shot = e;
-      if (e.by === seat && e.target === seat && e.kind === 'blank') record.blanks += 1;
+      if (e.by === seat && e.target === seat && e.kind === 'blank') {
+        record.blanks += 1;
+        steady.set(record, (steady.get(record) ?? 0) + 1);
+        if (steady.get(record) >= 2) got.push(...stamp(record, 'nerve'));
+      } else steady.delete(record);
     } else if (e.type === 'hurt' && shot?.by === seat && e.seat !== seat) {
       record.taken += e.amount;
-      if (e.amount >= 3) got.push(...stamp(record, 'heavy'));
-    } else if (e.type === 'nerve' && e.seat === seat && e.nerve >= 2) got.push(...stamp(record, 'nerve'));
+      if (e.amount >= 2) got.push(...stamp(record, 'heavy'));
+    }
   }
   return got;
 }

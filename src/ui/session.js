@@ -89,6 +89,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
   const net = netModule.connect(url ? { url } : {});
   let opened = false;
   let dead = false;
+  let pointedAt = 0;
   let timer = setTimeout(() => {
     // a busy page can run this before an 'open' that is already waiting: look once more
     timer = setTimeout(() => {
@@ -119,7 +120,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     next() { net.next(); },
     retry() { net.retry(); },
     emote(id) { net.emote(id); },
-    point(seat) { net.point(seat); },
+    point(seat) { pointedAt = Date.now(); net.point(seat); },
     chat(text) { net.chat(text); },
     skip() { net.skip(); },
     begin() { net.begin(); },
@@ -168,6 +169,11 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
   on('chats', (m) => hooks.chats(m.list ?? []));
   on('skip', (m) => hooks.skip(m.asked.length, m.of));
   on('error', (m) => {
+    // a server from before the gun could be turned: it will not learn, so do not ask again
+    if (m.message === 'Bad message.' && Date.now() - pointedAt < 4000) {
+      session.point = () => {};
+      return;
+    }
     session.pending = false;
     hooks.error(m.message);
   });
