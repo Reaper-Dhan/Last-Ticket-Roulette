@@ -1,6 +1,7 @@
 import { recordOf } from './record.js';
 
-const KEY = 'hollow-six:v1';
+const KEY = 'last-ticket:v1';
+const OLD_KEY = 'hollow-six:v1'; // from before the game got its present name: records and settings are carried over
 
 export const DEFAULTS = {
   master: 0.8, music: 0.6, sfx: 0.8, mute: false,
@@ -13,7 +14,7 @@ export const DEFAULTS = {
 export function load() {
   let saved = {};
   try {
-    saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    saved = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || '{}');
   } catch { /* no storage, or nonsense in it */ }
   return { ...DEFAULTS, ...saved, record: recordOf(saved?.record) };
 }

@@ -1,4 +1,4 @@
-// Hollow Six server: serves dist/ and runs the authoritative game at /ws.
+// Last Ticket Roulette server: serves dist/ and runs the authoritative game at /ws.
 import http from 'node:http';
 import os from 'node:os';
 import { realpathSync } from 'node:fs';
@@ -160,7 +160,7 @@ async function main() {
     console.error(err.code === 'EADDRINUSE' ? `Port ${port} is already in use. Set PORT to another number.` : err.message);
     process.exit(1);
   }
-  console.log(`Hollow Six is boarding.\n  This machine: http://localhost:${app.port}`);
+  console.log(`Last Ticket Roulette is boarding.\n  This machine: http://localhost:${app.port}`);
   if (host === '0.0.0.0') for (const ip of lanAddresses()) console.log(`  Same network: http://${ip}:${app.port}`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => app.close().then(() => process.exit(0)));
 }

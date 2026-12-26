@@ -18,7 +18,7 @@ export const DEFAULT_TIMING = {
   hostMs: 20000, // before an absent host's role passes to somebody who is there
   turnMs: 45000, // for one move; then the gun goes on without a shot
   wholeTurnMs: 120000, // for all the moves of one turn together, not counting what the table spends watching them
-  departMs: 60000, // a public Last Ticket room leaves by itself this long after the second passenger boards
+  departMs: 60000, // a public Full Carriage room leaves by itself this long after the second passenger boards
   boardMs: 20000, // but gives each new arrival at least this long
   coverMs: 12000,
   idleMs: 30 * 60000,

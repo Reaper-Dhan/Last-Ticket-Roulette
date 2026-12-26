@@ -442,7 +442,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     if (!s) return;
     const round = rounds[s.round] ?? { name: '' };
     const last = table.mode === 'last';
-    q('[data-round]').textContent = last ? 'Last Ticket' : `${round.name} · part ${s.round + 1} of 3`;
+    q('[data-round]').textContent = last ? 'Full Carriage' : `${round.name} · part ${s.round + 1} of 3`;
     q('[data-live]').textContent = s.liveLeft;
     q('[data-blank]').textContent = s.blankLeft;
     const known = s.known || [];
@@ -583,7 +583,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
 
   async function showIntro(e) {
     q('h2', intro).textContent = e.name ?? rounds[e.round]?.name ?? '';
-    if (table.mode === 'last') q('h2', intro).textContent = 'Last Ticket';
+    if (table.mode === 'last') q('h2', intro).textContent = 'Full Carriage';
     q('p', intro).textContent = table.mode === 'last' ? `${COUNT[seats().length]} seats, one return` : `Part ${e.round + 1} of 3`;
     intro.hidden = false;
     await new Promise((resolve) => {

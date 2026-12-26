@@ -1,4 +1,4 @@
-// Hollow Six on Cloudflare: a Worker serves the game under /hollow-six/ and hands its ws to one Durable Object, the Station,
+// Last Ticket Roulette on Cloudflare: a Worker serves the game under /last-ticket/ and hands its ws to one Durable Object, the Station,
 // which runs the same rooms as the Node server.
 //
 // One object for every room is deliberate. Rooms are few and capped, and a single object awake all day
@@ -10,7 +10,8 @@ import { DEFAULT_LIMITS, DEFAULT_TIMING } from './config.js';
 import { bucket, parseMessage, MAX_PAYLOAD } from './protocol.js';
 import { createRooms } from './rooms.js';
 
-const HOME = '/hollow-six/'; // the games site gives each game a folder; `npm run deploy` lays the files out to match
+const HOME = '/last-ticket/'; // the games site gives each game a folder; `npm run deploy` lays the files out to match
+const OLD_HOME = '/hollow-six'; // links to the game's first name still work, invitations included
 const SILENT_MS = 35000; // clients ping every 10 s
 
 const sameOrigin = (request) => {
@@ -27,6 +28,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/') return Response.redirect(`${url.origin}${HOME}${url.search}`, 302); // the workers.dev address
+    if (url.pathname === OLD_HOME || url.pathname.startsWith(`${OLD_HOME}/`)) {
+      return Response.redirect(`${url.origin}${HOME}${url.pathname.slice(OLD_HOME.length + 1)}${url.search}`, 301);
+    }
     if (url.pathname !== `${HOME}ws`) return env.ASSETS.fetch(request);
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     if (!sameOrigin(request)) return new Response('Forbidden', { status: 403 });

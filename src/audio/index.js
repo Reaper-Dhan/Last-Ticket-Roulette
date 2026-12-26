@@ -1,4 +1,4 @@
-// Hollow Six audio: WebAudio synthesis throughout, except the shotgun, which is a recording.
+// Last Ticket Roulette audio: WebAudio synthesis throughout, except the shotgun, which is a recording.
 import { createNoise, createImpulse, createVoice, clamp01 } from './synth.js';
 import { SFX, SEND, levelFor } from './sfx.js';
 import { prepareShots, decodeShots, spareShot } from './shots.js';

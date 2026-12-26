@@ -554,7 +554,7 @@ async function boot() {
     }
   }
 
-  const NO_SERVER = 'No game server can be reached. Online play needs the Hollow Six server (npm start). Solo works without it.';
+  const NO_SERVER = 'No game server can be reached. Online play needs the Last Ticket Roulette server (npm start). Solo works without it.';
   let seated = false;
   let everJoined = false;
 

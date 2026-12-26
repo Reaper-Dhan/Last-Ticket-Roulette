@@ -1,10 +1,10 @@
-# Hollow Six
+# Last Ticket Roulette
 
 A night train, a blizzard, a 12-gauge loaded with six to twelve shells and the Conductor. An original browser game built with
-three.js, with a solo story, two-player co-op, two-player duel and Last Ticket (two to eight seats, last one
-standing).
+three.js, made to be played with friends: Full Carriage (two to eight seats, last one standing), two-player co-op,
+two-player duel, and a solo story.
 
-**Play it: <https://games.r34p3r-dhan.in/hollow-six/>**
+**Play it: <https://games.r34p3r-dhan.in/last-ticket/>**
 
 ![Three travellers and the Conductor around a lamplit table on a night train](docs/table.webp)
 
@@ -26,7 +26,7 @@ If you change `PORT` while developing, `npm run dev` passes the same one to the 
 
 ## Solo
 
-`npm run build && npm start`, then open <http://localhost:8790> and choose solo.
+`npm run build && npm start`, then open <http://localhost:8790> and choose "Play alone".
 
 ## Two players, one computer
 
@@ -41,7 +41,7 @@ tab copies your seat and takes it over from the first.
 - A waiting room holds an absent player's seat for ten minutes, so a phone may go to sleep while its owner sends the
   link. In a public room with others waiting it is thirty seconds, so that nobody gone keeps a seat from somebody here.
   If the host is away for 20 seconds, somebody who is there becomes host.
-- A public Last Ticket room leaves by itself a minute after the second player boards.
+- A public Full Carriage room leaves by itself a minute after the second player boards.
 - Each move has 45 seconds, and a whole turn two minutes; then the gun goes on without a shot. Three missed turns in a row cost the seat (not in
   co-op). Whoever stays when a duel is abandoned has won it.
 - Rude names are replaced by "Passenger". These times are set in `server/config.js`, the names in `server/protocol.js`.
@@ -54,9 +54,10 @@ and nobody can send more than a few lines at a time. Anyone can be muted, and ch
 server keeps the last 40 lines of a room in memory, for whoever joins or reloads; they are gone when the room closes.
 The rules are in `server/protocol.js` (`sanitiseChat`), the window in `src/ui/chat.js`.
 
-## Last Ticket: two to eight players
+## Full Carriage: two to eight players
 
-Choose Last Ticket, then "Play with people", and open a room; up to eight players join. The game starts
+Choose "Play with friends": a private room opens, and you send its link; up to eight players join. "Join a room" is for
+a code, or for public rooms. The game starts
 when all eight seats are taken, or earlier when the host starts it (at least two players). There are no AI
 passengers unless the host adds them in the waiting room. With AI aboard, an AI passenger takes over for
 anyone who leaves; without, whoever leaves is out. Tables of five or more start with three lives each
@@ -66,7 +67,7 @@ On one computer use one tab per player.
 Whoever is out can stay and watch, or leave for another game. Once only AI passengers are left in, everybody watching
 can ask to skip to the end.
 
-"Play alone" seats you with one to seven AI passengers.
+"Play alone" also seats you with one to seven AI passengers.
 
 The table grows with the company: a square for up to four, a hexagon for five or six, an octagon for seven
 or eight, with a side for everyone.
@@ -122,13 +123,13 @@ tunnels rewrite it), the connection is refused; list the public address to allow
 `npm run deploy` builds the game and publishes it as a Worker, with one Durable Object running the same
 rooms as the Node server. Before the first deploy, run `npx wrangler login` and change `routes` in
 `wrangler.jsonc` to your own domain, or remove it to use the `workers.dev` address only. The game is
-served under `/hollow-six/`. Deploying ends any online games in progress.
+served under `/last-ticket/`; its first address, `/hollow-six/`, leads there. Deploying ends any online games in progress.
 
 ## Dropped connections
 
 A player who loses the connection or reloads the tab has 60 seconds to return to the same seat; this
 happens by itself. In co-op and duel, leaving on purpose (or not returning) ends the game for both.
-In Last Ticket, if it is the missing player's turn, an AI plays that turn after 12 seconds; the seat is
+In Full Carriage, if it is the missing player's turn, an AI plays that turn after 12 seconds; the seat is
 still theirs to reclaim for the full 60. After that (or on leaving) an AI passenger takes it for good and play goes on; the room closes when no
 player is left. In the lobby, the host role passes to another player.
 

@@ -6,11 +6,11 @@ export const STAMPS = {
   answers: ['Both answers', 'See both endings of the story'],
   pair: ['Two tickets', 'Beat the Conductor in co-op'],
   rival: ['Double booking', 'Win a duel'],
-  crowd: ['Full carriage', 'Win Last Ticket at a table of eight'],
+  crowd: ['Standing room only', 'Win Full Carriage at a table of eight'],
   nerve: ['Steady hands', 'Fire two blanks at yourself before your next hit'],
   heavy: ['Express delivery', 'Take three lives with one shell'],
   thread: ['By a thread', 'Win with one life left'],
-  spotless: ['Not a scratch', 'Win Last Ticket without losing a life'],
+  spotless: ['Not a scratch', 'Win Full Carriage without losing a life'],
   streak: ['Regular traveller', 'Win five games in a row'],
 };
 

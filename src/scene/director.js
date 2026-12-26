@@ -658,7 +658,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       buildChar(role, !seat ? null : seat === 'con' ? 'conductor' : 'passenger', seat && seat !== 'con' ? variant(seat) : 0);
       hit.seat[role].visible = !!seat;
     }
-    // in Last Ticket nobody plays him: he stands behind the far seat and officiates
+    // in Full Carriage nobody plays him: he stands behind the far seat and officiates
     buildChar('host', md === 'last' ? 'conductor' : null, 1);
     buildMe();
     spectate(false);
@@ -683,7 +683,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
 
   // ---------- helpers ----------
   function hush(k) { world.mood.hush = k; rig.vignette(k); }
-  // out in Last Ticket: you lean back and watch the rest, with a little of the colour gone
+  // out in Full Carriage: you lean back and watch the rest, with a little of the colour gone
   let watching = false;
   function spectate(on) { watching = on; rig.spectate(on); }
   const restHush = () => (fallen ? 0 : v.out[mine] && !watching ? 0.85 : 0);

@@ -4,7 +4,7 @@ import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { CODE_ALPHABET, bucket, sanitiseChat } from './protocol.js';
 
 const SEATS = { duel: ['p1', 'p2'], coop: ['p1', 'p2'], last: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'] };
-// AI passengers in Last Ticket, by seat: fixed to the passenger models.
+// AI passengers in Full Carriage, by seat: fixed to the passenger models.
 const BOT_NAMES = {
   p1: 'Big Anselm', p2: 'Mr. Quill', p3: 'Old Tamsin', p4: 'Corporal Ode', p5: 'Miss Vesper', p6: 'Doctor Rao', p7: 'Ilse Brandt', p8: 'Tommy Pell',
 };
@@ -36,7 +36,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
   const fail = (ws, message) => send(ws, { t: 'error', message });
   const seatOf = (ws) => (ws.ref ? { room: ws.ref.room, player: ws.ref.room.seats[ws.ref.seat] } : null);
 
-  // Last Ticket: what the host of a private room chose, or else what suits the size of the table
+  // Full Carriage: what the host of a private room chose, or else what suits the size of the table
   const livesIn = (room) => room.lives ?? engine.lastLives(room.game?.state.seats.length ?? seated(room).length + room.ai);
 
   function sendRoom(room, player) {
@@ -178,7 +178,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
 
   const aiSeat = (room, seat) => seat === 'con' || !!room.seats[seat]?.bot;
 
-  // Last Ticket: a dropped player's turn does not hold up the others while their seat is held. If the
+  // Full Carriage: a dropped player's turn does not hold up the others while their seat is held. If the
   // players let AI passengers aboard, one plays it for them; if not, the turn goes by.
   const absent = (room, seat) => room.mode === 'last' && !!room.seats[seat] && !room.seats[seat].bot && !room.seats[seat].ws;
   const aiMoves = (room, seat) => aiSeat(room, seat) || absent(room, seat);
@@ -264,7 +264,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     announce(room);
     startGame(room);
   }
-  /** A public Last Ticket room does not wait for its host for ever. */
+  /** A public Full Carriage room does not wait for its host for ever. */
   function setDeparture(room, arrival = false) {
     clearTimeout(room.departTimer);
     if (room.game || !room.public || room.mode !== 'last' || present(room).length < 2) {

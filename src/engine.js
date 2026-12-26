@@ -1,4 +1,4 @@
-// Hollow Six rules engine: pure, seedable, no DOM / three / node APIs. See CONTRACT.md.
+// Last Ticket Roulette rules engine: pure, seedable, no DOM / three / node APIs. See CONTRACT.md.
 
 const item = (id, name, cost, blurb) => Object.freeze({ id, name, cost, blurb });
 
@@ -28,11 +28,11 @@ export const ROUNDS = Object.freeze([
   round('Terminus', 5, 2),
 ]);
 
-// Last Ticket is a single round of its own. A bigger table gets fewer lives each, or it would never end.
+// Full Carriage is a single round of its own. A bigger table gets fewer lives each, or it would never end.
 export const LAST_SEATS = Object.freeze(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
 export const lastLives = (seated) => (seated <= 4 ? 4 : 3);
 export const MAX_LIVES = 8; // the most a private table can ask for
-const roundsLast = (seated, lives = lastLives(seated)) => Object.freeze([round('Last Ticket', lives, 0)]);
+const roundsLast = (seated, lives = lastLives(seated)) => Object.freeze([round('Full Carriage', lives, 0)]);
 
 const mode = (id, order, teams, bestOf) =>
   Object.freeze({
@@ -50,10 +50,10 @@ export const MODES = Object.freeze({
   last: lastMode(LAST_SEATS.slice(0, 4)),
 });
 
-/** Last Ticket between the given seats, two to eight of them, clockwise. Every seat is its own team, A to H. */
+/** Full Carriage between the given seats, two to eight of them, clockwise. Every seat is its own team, A to H. */
 function lastMode(taken) {
   const order = LAST_SEATS.filter((s) => taken.includes(s));
-  if (order.length < 2 || order.length !== taken.length) throw new Error('Last Ticket needs two to eight different seats.');
+  if (order.length < 2 || order.length !== taken.length) throw new Error('Full Carriage needs two to eight different seats.');
   return mode('last', order, Object.fromEntries(order.map((s) => ['ABCDEFGH'[LAST_SEATS.indexOf(s)], [s]])), null);
 }
 
@@ -86,7 +86,7 @@ function hashSeed(seed) {
 const randomFrom = (seed) => mulberry32(hashSeed(seed));
 
 // `rng` (returns 0..1) replaces the seeded generator; the server passes a cryptographic one.
-// `seats`: who is at the table, for Last Ticket (four unless told). `lives`: how many each gets there.
+// `seats`: who is at the table, for Full Carriage (four unless told). `lives`: how many each gets there.
 export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {}, seats: taken, lives: wanted } = {}) {
   if (!Object.hasOwn(MODES, modeId)) throw new Error(`There is no mode "${modeId}".`);
   const last = modeId === 'last';
@@ -116,7 +116,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
   const partnerOf = (seat) => M.teams[teamOf(seat)].find((s) => s !== seat);
 
   // Solo and co-op: p1 opens. Duel: a coin toss, the other passenger next, then a fresh toss.
-  // Last Ticket: any seat.
+  // Full Carriage: any seat.
   function opener(r) {
     if (last) return int(M.order.length);
     if (modeId !== 'duel') return 0;
@@ -150,7 +150,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
       liveLeft: 0,
       winner: null,
     });
-    // Public, Last Ticket only: the survivor, and who last aimed at each seat.
+    // Public, Full Carriage only: the survivor, and who last aimed at each seat.
     if (last) Object.assign(state, { winnerSeat: null, grudge: per(() => null) });
   }
   reset(firstRound);
@@ -434,7 +434,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     },
     names: { ...names },
     start: newMatch,
-    // A fresh match between the same seats (duel, Last Ticket, and co-op once it is won).
+    // A fresh match between the same seats (duel, Full Carriage, and co-op once it is won).
     rematch() {
       if (state.phase !== 'over' && !(modeId === 'coop' && state.phase === 'won')) throw new Error('There is no rematch to be had yet.');
       return newMatch();
@@ -447,7 +447,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
       events.push({ type: 'chamber', index: state.shellIndex });
       return events;
     },
-    // For a player who will not be back. Last Ticket: they are out. Duel: the match is their rival's.
+    // For a player who will not be back. Full Carriage: they are out. Duel: the match is their rival's.
     forfeit(seat) {
       if (modeId === 'duel' && seats.includes(seat) && state.phase !== 'over') {
         const events = [{ type: 'out', seat, left: true }];

@@ -12,7 +12,7 @@ const started = (seed = 1) => {
 };
 const live = (opts) => rig(['live'], { mode: 'last', ...opts });
 
-test('Last Ticket tables, start state and a random opener', () => {
+test('Full Carriage tables, start state and a random opener', () => {
   assert.deepEqual(MODES.last.order, SEATS);
   assert.deepEqual(MODES.last.teams, { A: ['p1'], B: ['p2'], C: ['p3'], D: ['p4'] });
   assert.equal(ROUND_SKILL.last.length, 1);

@@ -42,7 +42,7 @@ function pickFoe(view, foes, rng) {
   return foes.find((_, i) => (roll -= weights[i]) < 0) ?? foes[0];
 }
 
-// Last Ticket: spread the aim by threat, weakness and who aimed at us last. Seat names never weigh.
+// Full Carriage: spread the aim by threat, weakness and who aimed at us last. Seat names never weigh.
 function pickRival(view, me, foes, rng) {
   const weights = foes.map((s) => {
     const threat = 1 + view.lives[s] / view.maxLives[s] + 0.1 * view.bag[s].length;

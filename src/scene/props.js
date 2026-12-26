@@ -1,4 +1,4 @@
-// Hollow Six props: the Guard's Gun, shells, items, ticket lines. All procedural.
+// Last Ticket Roulette props: the Guard's Gun, shells, items, ticket lines. All procedural.
 // Also exports the small modelling kit shared with conductor.js and passenger.js.
 
 export const PAL = {

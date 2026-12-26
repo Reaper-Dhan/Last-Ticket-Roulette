@@ -1,13 +1,17 @@
 {
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  // the first name of the game: under another one it would be a second Worker
   "name": "hollow-six",
   "main": "server/cloudflare.js",
   "compatibility_date": "2026-06-18",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   // the host itself belongs to the "games" Worker in ~/games-site
-  "routes": [{ "pattern": "games.r34p3r-dhan.in/hollow-six*", "zone_name": "r34p3r-dhan.in" }],
-  "assets": { "directory": "./site", "binding": "ASSETS", "run_worker_first": ["/hollow-six/ws"] },
+  "routes": [
+    { "pattern": "games.r34p3r-dhan.in/last-ticket*", "zone_name": "r34p3r-dhan.in" },
+    { "pattern": "games.r34p3r-dhan.in/hollow-six*", "zone_name": "r34p3r-dhan.in" } // the old address, which leads to the new one
+  ],
+  "assets": { "directory": "./site", "binding": "ASSETS", "run_worker_first": ["/last-ticket/ws"] },
   "durable_objects": { "bindings": [{ "name": "STATION", "class_name": "Station" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Station"] }],
   "observability": { "enabled": true }

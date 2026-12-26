@@ -39,7 +39,7 @@ export function sensiblePolicy(view, legal) {
   return shoot(p === 0 || (p < 0.5 && view.damage < 3 && view.lives[me] > 1) ? me : favourite(view, me));
 }
 
-// Duel and co-op have one foe; in Last Ticket go for the weakest, then whoever last aimed here.
+// Duel and co-op have one foe; in Full Carriage go for the weakest, then whoever last aimed here.
 function favourite(view, me) {
   if (view.mode === 'duel') return me === 'p1' ? 'p2' : 'p1';
   if (view.mode !== 'last') return 'con';

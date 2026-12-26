@@ -201,8 +201,8 @@ async function fullGame(t, mode, seed) {
   const rounds = eng.truth.events.filter((e) => e.type === 'roundStart').map((e) => e.round);
   assert.equal(rounds.length, 1 + eng.truth.nexts + eng.truth.retries, 'each next/retry advanced once');
   assert.equal(Math.max(...rounds), va.round);
-  scan(a, 'p1', b.net.state.token ?? JSON.parse(b.storage.getItem('hollow-six:seat')).token);
-  scan(b, 'p2', JSON.parse(a.storage.getItem('hollow-six:seat')).token);
+  scan(a, 'p1', b.net.state.token ?? JSON.parse(b.storage.getItem('last-ticket:seat')).token);
+  scan(b, 'p2', JSON.parse(a.storage.getItem('last-ticket:seat')).token);
   return { eng, va, privateReveals: eng.truth.events.filter((e) => e.type === 'reveal') };
 }
 
@@ -302,7 +302,7 @@ test('a seat is held only for the rejoin window; leave ends the game', async (t)
   assert.equal(app.roomCount, 0);
   const late = client(t, app.url, { storage: one.b.storage });
   assert.match((await expect(late, 'closed')).reason, /no longer available/);
-  assert.equal(one.b.storage.getItem('hollow-six:seat'), null);
+  assert.equal(one.b.storage.getItem('last-ticket:seat'), null);
 
   const two = await pair(t, app.url, 'duel');
   two.b.net.leave();
@@ -310,7 +310,7 @@ test('a seat is held only for the rejoin window; leave ends the game', async (t)
   assert.equal(won.view.winner, 'A', 'whoever stays wins the duel');
   assert.match((await expect(two.a, 'closed')).reason, /Bo left/);
   assert.equal(app.roomCount, 0);
-  assert.equal(two.a.storage.getItem('hollow-six:seat'), null);
+  assert.equal(two.a.storage.getItem('last-ticket:seat'), null);
   two.a.net.create('duel', 'Ada'); // the same connection can host again
   await expect(two.a, 'room', (m) => m.players.length === 1);
 });
@@ -532,13 +532,13 @@ test('static files: types, traversal, missing build', async (t) => {
   }
 });
 
-const tokenOf = (c) => JSON.parse(c.storage.getItem('hollow-six:seat')).token;
+const tokenOf = (c) => JSON.parse(c.storage.getItem('last-ticket:seat')).token;
 const scanAll = (all) => {
   const tokens = all.map((c) => c.token);
   all.forEach((c, i) => scan(c, c.seat, ...tokens.filter((_, j) => j !== i)));
 };
 
-/** A Last Ticket room with `n` humans and `ai` AI passengers, started (by the host unless the table is full). */
+/** A Full Carriage room with `n` humans and `ai` AI passengers, started (by the host unless the table is full). */
 async function table(t, url, n, { begin = true, ai = Math.max(0, 4 - n) } = {}) {
   const all = [];
   let code;
@@ -562,7 +562,7 @@ const isOver = (v) => v.phase === 'over';
 const playOn = (all, seed, errors, from = 0) => Promise.all(all.map((c, i) => autoplay(c, seed + i * 31, isOver, errors, from)));
 
 for (const n of [2, 3, 4]) {
-  test(`Last Ticket with ${n} humans plays to one survivor; no socket learns another's secrets`, async (t) => {
+  test(`Full Carriage with ${n} humans plays to one survivor; no socket learns another's secrets`, async (t) => {
     const revealed = new Set();
     let botShots = 0;
     for (let seed = 1; seed <= 3 || (revealed.size < 2 && seed <= 20); seed++) {
@@ -597,7 +597,7 @@ async function actorOf(all) {
   return { actor, others: all.filter((c) => c !== actor), seq: m.seq };
 }
 
-test('Last Ticket: the active player drops, an AI takes the turn, the old token is dead', async (t) => {
+test('Full Carriage: the active player drops, an AI takes the turn, the old token is dead', async (t) => {
   const app = await server(t, { engine: watched(11), timing: { rejoinMs: 150 } });
   const { all, code } = await table(t, app.url, 3);
   const { actor, others, seq } = await actorOf(all);
@@ -623,7 +623,7 @@ test('Last Ticket: the active player drops, an AI takes the turn, the old token 
   assert.equal(app.roomCount, 0, 'no human left, no room');
 });
 
-test('Last Ticket: a drop mid-turn is rejoined in time and the seat stays human', async (t) => {
+test('Full Carriage: a drop mid-turn is rejoined in time and the seat stays human', async (t) => {
   const app = await server(t, { engine: watched(12) });
   const { all } = await table(t, app.url, 4);
   const { actor, others, seq } = await actorOf(all);
@@ -639,7 +639,7 @@ test('Last Ticket: a drop mid-turn is rejoined in time and the seat stays human'
   scanAll(all);
 });
 
-test('Last Ticket lobby: only the host begins, with two or more; the host role passes on', async (t) => {
+test('Full Carriage lobby: only the host begins, with two or more; the host role passes on', async (t) => {
   const app = await server(t, { timing: { lobbyMs: 100 } });
   const { all: [a], code } = await table(t, app.url, 1, { begin: false });
   a.net.begin();
@@ -728,7 +728,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const movesBy = (eng, seat) => eng.truth.events.filter((e) => (e.type === 'fire' && e.by === seat)
   || (['buy', 'use'].includes(e.type) && e.seat === seat)).length;
 
-test('Last Ticket cover: an idle player is left alone; a dropped one is played for, and can return', async (t) => {
+test('Full Carriage cover: an idle player is left alone; a dropped one is played for, and can return', async (t) => {
   const eng = watched(31);
   const app = await server(t, { engine: eng, timing: { coverMs: 150 } });
   const { all } = await table(t, app.url, 3);
@@ -752,7 +752,7 @@ test('Last Ticket cover: an idle player is left alone; a dropped one is played f
   assert.deepEqual(errors, []);
 });
 
-test('Last Ticket cover: rejoining before the delay means no AI move', async (t) => {
+test('Full Carriage cover: rejoining before the delay means no AI move', async (t) => {
   const eng = watched(32);
   const app = await server(t, { engine: eng, timing: { coverMs: 250 } });
   const { all } = await table(t, app.url, 4);
@@ -765,7 +765,7 @@ test('Last Ticket cover: rejoining before the delay means no AI move', async (t)
   assert.equal(movesBy(eng, actor.seat), 0);
 });
 
-test('Last Ticket cover: a rejoin racing the scheduled move never lets the AI move after it', async (t) => {
+test('Full Carriage cover: a rejoin racing the scheduled move never lets the AI move after it', async (t) => {
   let before = 0;
   let after = 0;
   for (const delay of [0, 20, 35, 45, 50, 55, 65, 90]) {
@@ -787,7 +787,7 @@ test('Last Ticket cover: a rejoin racing the scheduled move never lets the AI mo
   assert.ok(before > 0 && after > 0, `both sides of the race were exercised (${before}/${after})`);
 });
 
-test('Last Ticket seats eight people, and leaves by itself when full', async (t) => {
+test('Full Carriage seats eight people, and leaves by itself when full', async (t) => {
   const app = await server(t, { engine: watched(41) });
   const { all, code } = await table(t, app.url, 8);
   const { view } = await expect(all[7], 'start');
@@ -854,7 +854,7 @@ test('the host of a private room chooses the lives; a public room keeps the usua
   assert.match((await expect(duel.a, 'error')).message, /already left/);
 });
 
-test('Last Ticket without AI: a dropped turn goes by, and whoever leaves is out', async (t) => {
+test('Full Carriage without AI: a dropped turn goes by, and whoever leaves is out', async (t) => {
   const eng = watched(51);
   const app = await server(t, { engine: eng, timing: { coverMs: 60, rejoinMs: 400 } });
   const { all } = await table(t, app.url, 3, { ai: 0 });
@@ -877,7 +877,7 @@ test('Last Ticket without AI: a dropped turn goes by, and whoever leaves is out'
   assert.match((await expect(others[0], 'error')).message, /Everyone else has left/);
 });
 
-test('Last Ticket without AI: the rematch is dealt for those who stayed', async (t) => {
+test('Full Carriage without AI: the rematch is dealt for those who stayed', async (t) => {
   const app = await server(t, { engine: watched(61) });
   const { all } = await table(t, app.url, 3, { ai: 0 });
   const errors = [];
@@ -959,12 +959,12 @@ test('the host can turn people away; a public room stays shut to them', async (t
   host.net.kick('p2');
   assert.match((await expect(guest, 'closed')).reason, /asked you to leave/);
   await expect(host, 'room', (m) => m.players.length === 1);
-  assert.equal(guest.storage.getItem('hollow-six:seat'), null);
+  assert.equal(guest.storage.getItem('last-ticket:seat'), null);
   guest.net.join(code, 'again'); // private: they have the code, so they may
   await expect(host, 'room', (m) => m.players.length === 2 && m.players[1].name === 'again');
 });
 
-test('a public Last Ticket room leaves without its host, once two are aboard', async (t) => {
+test('a public Full Carriage room leaves without its host, once two are aboard', async (t) => {
   const app = await server(t, { timing: { departMs: 150, boardMs: 60 } });
   const host = client(t, app.url);
   host.net.create('last', 'Ada', true);

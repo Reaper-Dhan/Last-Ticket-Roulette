@@ -78,18 +78,17 @@ export function createScreens(root, { settings, items, on, hud }) {
   function title() {
     on.hideHud();
     open('title', `
-      <h1 id="dlg-title">Hollow Six</h1>
+      <h1 id="dlg-title">Last Ticket <span>Roulette</span></h1>
       <p class="tagline">One 12-gauge. Six to twelve shells. Up to eight passengers, and one ticket home.</p>
       <div class="stack">
-        <button type="button" class="primary" data-cmd="last" data-focus>Last Ticket <small>2 to 8 players, one shotgun, last one alive wins</small></button>
-        <button type="button" class="primary iron" data-cmd="solo">Solo story <small>you against the Conductor</small></button>
-        <div class="pair"><button type="button" class="primary iron" data-cmd="coop">Co-op <small>with a friend, against him</small></button>
-        <button type="button" class="primary iron" data-cmd="duel">Duel <small>against a friend</small></button></div>
+        <button type="button" class="primary" data-cmd="friends" data-focus>Play with friends <small>a room for 2 to 8, and a link to send</small></button>
+        <button type="button" class="primary iron" data-cmd="join">Join a room <small>with a code, or from the public list</small></button>
+        <div class="pair"><button type="button" class="primary iron" data-cmd="coop">Co-op <small>as a team of two</small></button>
+        <button type="button" class="primary iron" data-cmd="duel">Duel <small>against one friend</small></button></div>
+        <button type="button" class="primary iron" data-cmd="alone">Play alone <small>AI passengers, or the story</small></button>
         <div class="pair"><button type="button" data-cmd="record">Your record</button><button type="button" data-cmd="themes">Themes</button>
         <button type="button" data-cmd="rules">How it works</button><button type="button" data-cmd="settings">Settings</button></div>
-        ${settings.prologue ? '<button type="button" data-cmd="story">The story so far</button>' : ''}
-      </div>
-      ${settings.best ? `<p class="small">Best journey so far: ${settings.best} of 3 parts.</p>` : ''}`);
+      </div>`);
   }
 
   /** The solo story was left part of the way through. */
@@ -109,7 +108,7 @@ export function createScreens(root, { settings, items, on, hud }) {
   function recordPage() {
     const { record } = settings;
     const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
-    const rows = [['last', 'Last Ticket'], ['solo', 'Solo story'], ['coop', 'Co-op'], ['duel', 'Duel']].filter(([m]) => record.played[m])
+    const rows = [['last', 'Full Carriage'], ['solo', 'Solo story'], ['coop', 'Co-op'], ['duel', 'Duel']].filter(([m]) => record.played[m])
       .map(([m, name]) => `<li><b>${name}</b><span>${record.won[m] ?? 0} won</span><span>${record.played[m] - (record.won[m] ?? 0)} lost</span></li>`).join('');
     open('record', `
       <h2 id="dlg-title">Your record</h2>
@@ -143,27 +142,56 @@ export function createScreens(root, { settings, items, on, hud }) {
       e.preventDefault();
       on.gesture();
       on.click();
-      settings.name = sheet.querySelector('[data-name-input]').value.trim().slice(0, 16);
-      on.saved();
-      on.join(code, settings.name || 'Passenger');
+      on.join(code, ownName());
     });
   }
 
-  function lastMenu() {
+  /** A private room straight away. Only somebody without a name is asked for one first. */
+  function friends() {
+    on.expect('last', 2);
+    on.hideHud();
+    open('friends', `
+      <p class="stamp-label">${MODE_TITLE.last}</p>
+      <h2 id="dlg-title">Play with friends</h2>
+      <p class="premise">${PREMISE.last}</p>
+      <p class="error" role="alert" data-error></p>
+      <form class="stack" data-host>
+        <label class="field">Your name<input type="text" data-name-input maxlength="16" autocomplete="nickname" value="${esc(settings.name)}" placeholder="Passenger"></label>
+        <button type="submit" class="primary">Open the room <small>next you get a link to send</small></button>
+        <p class="small" data-busy aria-live="polite"></p>
+        <button type="button" data-cmd="quit">Back</button>
+      </form>`, { onClose: () => on.quit(), focus: settings.name ? '[type="submit"]' : '[data-name-input]' });
+    const host = () => on.create('last', ownName(), false);
+    sheet.querySelector('[data-host]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      on.gesture();
+      on.click();
+      host();
+    });
+    if (settings.name) host();
+  }
+  /** The name in the open form, kept for next time. */
+  function ownName() {
+    settings.name = sheet.querySelector('[data-name-input]').value.trim().slice(0, 16);
+    on.saved();
+    return settings.name || 'Passenger';
+  }
+
+  function alone() {
     on.expect('last', settings.rivals + 1);
     on.hideHud();
-    open('lastmenu', `
-      <p class="stamp-label">${MODE_TITLE.last}</p>
-      <h2 id="dlg-title">Last Ticket</h2>
-      <p class="premise">${PREMISE.last}</p>
-      <div class="stack">
-        <button type="button" class="primary" data-cmd="lastroom" data-focus>Play with people <small>open or join a room, two to eight players</small></button>
-        <section class="alone">
-          ${stepper('rivals', 'AI passengers', settings.rivals, 1, 7)}
-          <button type="button" class="primary iron" data-cmd="lastsolo">Play alone <small>you against the AI passengers</small></button>
-        </section>
-        <button type="button" data-cmd="quit">Back</button>
-      </div>`, { onClose: () => on.quit() });
+    open('alone', `
+      <h2 id="dlg-title">Play alone</h2>
+      <section class="alone">
+        <button type="button" class="primary" data-cmd="lastsolo" data-focus>Against AI passengers <small>Full Carriage: last one alive wins</small></button>
+        ${stepper('rivals', 'AI passengers', settings.rivals, 1, 7)}
+      </section>
+      <section class="alone">
+        <button type="button" class="primary iron" data-cmd="solo">The story <small>you against the Conductor, in three parts</small></button>
+        ${settings.best ? `<p class="small">Best journey so far: ${settings.best} of 3 parts.</p>` : ''}
+        ${settings.prologue ? '<button type="button" data-cmd="story">Read the story so far</button>' : ''}
+      </section>
+      <button type="button" data-cmd="quit">Back</button>`, { onClose: () => on.quit() });
     step('rivals', (n) => { settings.rivals = n; on.saved(); on.expect('last', n + 1); });
   }
 
@@ -188,37 +216,31 @@ export function createScreens(root, { settings, items, on, hud }) {
 
   function lobby(mode) {
     on.hideHud();
+    const last = mode === 'last'; // its private rooms are opened by "Play with friends"
+    const byCode = `<form class="joinrow" data-join>
+        <label class="field">Have a code?<input type="text" data-code maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD"></label>
+        <button type="submit" class="primary ${last ? '' : 'iron'}">Join</button>
+      </form>`;
     open('lobby', `
       <p class="stamp-label">${MODE_TITLE[mode]}</p>
-      <h2 id="dlg-title">Reserve a compartment</h2>
+      <h2 id="dlg-title">${last ? 'Join a room' : 'Reserve a compartment'}</h2>
       <p class="premise">${PREMISE[mode]}</p>
       <p class="error" role="alert" data-error></p>
       <label class="field">Your name<input type="text" data-name-input maxlength="16" autocomplete="nickname" value="${esc(settings.name)}" placeholder="Passenger"></label>
+      ${last ? byCode : `<button type="button" class="primary" data-create="private" data-focus>Room for a friend <small>private: next you get a link to send</small></button>${byCode}`}
       <section class="platform" aria-labelledby="open-rooms">
         <h3 id="open-rooms">Public rooms</h3>
         <ul class="rooms" data-rooms></ul>
         <p class="small" data-norooms role="status">Looking for open rooms…</p>
       </section>
-      <div class="pair">
-        <button type="button" class="primary" data-create="public" data-focus>New public room <small>listed here, anyone can join</small></button>
-        <button type="button" class="primary iron" data-create="private">New private room <small>only people with the code</small></button>
-      </div>
-      <form class="joinrow" data-join>
-        <label class="field">Have a code?<input type="text" data-code maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD"></label>
-        <button type="submit" class="primary iron">Join</button>
-      </form>
+      <button type="button" class="primary iron" data-create="public">Open a public room <small>listed here, anyone can join</small></button>
       <p class="small" data-busy aria-live="polite"></p>
-      <button type="button" data-cmd="quit">Back</button>`, { onClose: () => on.quit() });
-    const name = () => {
-      settings.name = sheet.querySelector('[data-name-input]').value.trim().slice(0, 16);
-      on.saved();
-      return settings.name || 'Passenger';
-    };
+      <button type="button" data-cmd="quit">Back</button>`, { onClose: () => on.quit(), focus: last ? '[data-code]' : undefined });
     for (const b of sheet.querySelectorAll('[data-create]')) {
       b.addEventListener('click', () => {
         on.gesture();
         on.click();
-        on.create(mode, name(), b.dataset.create === 'public');
+        on.create(mode, ownName(), b.dataset.create === 'public');
       });
     }
     sheet.querySelector('[data-rooms]').addEventListener('click', (e) => {
@@ -226,13 +248,13 @@ export function createScreens(root, { settings, items, on, hud }) {
       if (!b) return;
       on.gesture();
       on.click();
-      on.join(b.dataset.room, name());
+      on.join(b.dataset.room, ownName());
     });
     sheet.querySelector('[data-join]').addEventListener('submit', (e) => {
       e.preventDefault();
       const code = sheet.querySelector('[data-code]').value.trim().toUpperCase();
       if (!/^[A-Z]{4}$/.test(code)) return lobbyError('A room code is four letters.');
-      on.join(code, name());
+      on.join(code, ownName());
     });
     on.browse(mode);
   }
@@ -310,7 +332,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     step('lives', on.lives);
     const button = (cmd) => sheet.querySelector(`[data-cmd="${cmd}"]`);
     button('copy').addEventListener('click', () => pass(button('copy'), code));
-    button('invite').addEventListener('click', () => pass(button('invite'), invite, { title: 'Hollow Six', text: 'There is a seat for you on the night train.', url: invite }));
+    button('invite').addEventListener('click', () => pass(button('invite'), invite, { title: 'Last Ticket Roulette', text: 'Shotgun roulette on a night train. There is a seat for you.', url: invite }));
     for (const b of sheet.querySelectorAll('[data-kick]')) b.addEventListener('click', () => { on.gesture(); on.click(); on.kick(b.dataset.kick); });
   }
 
@@ -333,7 +355,7 @@ export function createScreens(root, { settings, items, on, hud }) {
         <li><b>Solo and co-op:</b> three parts, with 3, 4, then 5 lives. Lose one and you can run it again.</li>
         <li><b>Co-op:</b> you can hand items to your partner, and you can shoot them. Don’t.</li>
         <li><b>Duel:</b> best of three. Whoever goes second starts behind a Brass Badge.</li>
-        <li><b>Last Ticket:</b> two to eight players, one round. 4 lives each, or 3 with five or more; the host of a private room can change that. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
+        <li><b>Full Carriage:</b> two to eight players, one round. 4 lives each, or 3 with five or more; the host of a private room can change that. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
         <li><b>Online:</b> you have 45 seconds for each move, and two minutes for the whole turn; then the gun goes on without you. Three turns missed in a row cost you your seat, except in co-op.</li>
         <li><b>Chat:</b> online you can write to your table, before, during and after the game. You can mute anyone, or turn chat off in Settings.</li>
         <li><b>Keys:</b> S yourself, the key on their plate for anyone else, 1–4 buy, Q W E R use, Z X C V emotes, T chat, H this page, Esc menu.</li>
@@ -441,7 +463,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     } else if (!settings.endRed || !settings.endDoor) {
       pages.push({ label: 'Not yet travelled', title: 'The other answer', text: ['You asked the train for one thing. It would have listened to another.'] });
     }
-    story(pages, title, { last: 'Close', skip: 'Close' });
+    story(pages, alone, { last: 'Close', skip: 'Close' });
   }
 
   function choice({ label, title: heading, text }, choices, chosen) {
@@ -500,8 +522,9 @@ export function createScreens(root, { settings, items, on, hud }) {
     else if (cmd === 'close') dismiss();
     else if (cmd === 'solo') { hide(); on.solo(); }
     else if (cmd === 'coop' || cmd === 'duel') lobby(cmd);
-    else if (cmd === 'last') lastMenu();
-    else if (cmd === 'lastroom') lobby('last');
+    else if (cmd === 'friends') friends();
+    else if (cmd === 'join') lobby('last');
+    else if (cmd === 'alone') alone();
     else if (cmd === 'lastsolo') { hide(); on.lastSolo(); }
     else if (cmd === 'begin') on.begin();
     else if (cmd === 'listing') on.listing(b.dataset.open === 'true');
@@ -529,7 +552,7 @@ export function createScreens(root, { settings, items, on, hud }) {
   });
 
   return {
-    title, resume, invited, lastMenu, rematchState, lobby, lobbyRooms, lobbyError, lobbyBusy, waiting, rules, settings: settingsPanel, themes, pause, ending, story, choice, message, contentNote, hide, dismiss,
+    title, resume, invited, rematchState, lobby, lobbyRooms, lobbyError, lobbyBusy, waiting, rules, settings: settingsPanel, themes, pause, ending, story, choice, message, contentNote, hide, dismiss,
     get name() { return dialog?.name ?? null; },
   };
 }

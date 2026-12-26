@@ -1,4 +1,4 @@
-// Original score for Hollow Six. Low brass and bowed iron hold the floor, a prepared
+// Original score for Last Ticket Roulette. Low brass and bowed iron hold the floor, a prepared
 // piano picks at a broken five-note figure, and everything leans (loosely) on the rail
 // joints. No drum machine: the only pulse is a heart that speeds with tension.
 import { tone, noise, createVoice, filtered, rand, mtof } from './synth.js';

@@ -74,7 +74,7 @@ export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, roun
 
 /** True if a reload should try to take back a seat (net.js keeps the token in sessionStorage). */
 export function hasSavedSeat() {
-  try { return !!sessionStorage.getItem('hollow-six:seat'); } catch { return false; }
+  try { return !!sessionStorage.getItem('last-ticket:seat'); } catch { return false; }
 }
 
 const UNREACHABLE_MS = 8000;

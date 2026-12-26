@@ -6,13 +6,13 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 export const T = (x, z, lift = 0) => V(x, TABLE_Y + lift, z);
 
 // Where everything sits, relative to the local player: near = you, far = across, left = the seat at the
-// side (co-op partner), right = the fourth seat of Last Ticket, and four more chairs between them for a
+// side (co-op partner), right = the fourth seat of Full Carriage, and four more chairs between them for a
 // table of up to eight. Tall screens pull the outer things in. Clockwise from the local seat.
 export const ROLES = ['near', 'left', 'left2', 'farLeft', 'far', 'farRight', 'right2', 'right'];
 export const OTHERS = ROLES.slice(1);
 export const SIDE = new Set(['left', 'left2', 'right', 'right2']);
 export const hand = (role) => (/left/i.test(role) ? 1 : /right/i.test(role) ? -1 : 0); // 1: on your left
-// the chairs taken in Last Ticket, by how many others there are
+// the chairs taken in Full Carriage, by how many others there are
 const CHAIRS = [
   [], ['far'], ['left', 'right'], ['left', 'far', 'right'], ['left', 'farLeft', 'farRight', 'right'],
   ['left', 'farLeft', 'far', 'farRight', 'right'], ['left', 'left2', 'farLeft', 'farRight', 'right2', 'right'], OTHERS,

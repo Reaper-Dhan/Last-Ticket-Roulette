@@ -66,7 +66,7 @@ export const PREMISE = {
   duel: 'The same seat on the No. 6 has been sold twice. The Conductor regrets the error. He will honour one ticket, and has left you the gun to settle whose.',
 };
 
-// Last Ticket: AI passengers by seat (p1 is used when the human seat is filled by the company).
+// Full Carriage: AI passengers by seat (p1 is used when the human seat is filled by the company).
 export const PASSENGERS = { p1: 'Big Anselm', p2: 'Mr. Quill', p3: 'Old Tamsin', p4: 'Corporal Ode', p5: 'Miss Vesper', p6: 'Doctor Rao', p7: 'Ilse Brandt', p8: 'Tommy Pell' };
 
 export const LAST_END = {

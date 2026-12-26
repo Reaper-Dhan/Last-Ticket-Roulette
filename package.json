@@ -1,12 +1,12 @@
 {
-  "name": "hollow-six",
+  "name": "last-ticket-roulette",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node server/dev.js",
     "build": "vite build",
-    "deploy": "npm run build && rm -rf site && mkdir site && cp -r dist site/hollow-six && node tools/headers.js dist/index.html /hollow-six/ site/_headers && wrangler deploy",
+    "deploy": "npm run build && rm -rf site && mkdir site && cp -r dist site/last-ticket && node tools/headers.js dist/index.html /last-ticket/ site/_headers && wrangler deploy",
     "start": "node server/index.js",
     "preview": "vite preview",
     "test": "node --test \"test/**/*.test.js\""
