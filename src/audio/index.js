@@ -4,7 +4,7 @@ import { SFX, SEND, levelFor } from './sfx.js';
 import { prepareShots, decodeShots, spareShot } from './shots.js';
 import { createMusic } from './music.js';
 import { createAmbience } from './ambience.js';
-import { createHeart, AHEAD } from './heart.js';
+import { createHeart, pulse, AHEAD } from './heart.js';
 
 const LOOKAHEAD = 1.5; // seconds; survives timers throttled to 1 Hz
 const TICK_MS = 100;
@@ -123,14 +123,18 @@ export function createAudio(options = {}) {
     // music and ambience pass through the narrowing filter and the shot duck
     const narrow = [];
     const duckers = [];
+    const hush = [];
     const world = (to) => {
       const f = ctx.createBiquadFilter();
       f.type = 'lowpass';
       f.Q.value = 0.5;
       f.frequency.value = 15000;
       const g = gain();
+      const h = gain(); // steps back as the player's heart gets louder
       f.connect(g);
-      g.connect(to);
+      g.connect(h);
+      h.connect(to);
+      hush.push(h);
       narrow.push(f);
       duckers.push(g);
       return f;
@@ -138,7 +142,7 @@ export function createAudio(options = {}) {
     const worldDry = world(master);
     const worldWet = world(reverb);
     nodes = {
-      master, muter, direct, narrow, duckers, sfx: bus(),
+      master, muter, direct, narrow, duckers, hush, sfx: bus(),
       music: bus(worldDry, worldWet), ambience: bus(worldDry, worldWet),
     };
     applyVolumes();
@@ -158,7 +162,16 @@ export function createAudio(options = {}) {
     }
   }
 
-  const beat = () => heart?.set(state.mode === 'play' ? who : null, ctx.currentTime);
+  function beat() {
+    if (!heart) return;
+    const now = state.mode === 'play' ? who : null;
+    heart.set(now, ctx.currentTime);
+    const level = 1 - 0.55 * ((now && pulse(now)?.force) ?? 0);
+    for (const h of nodes.hush) {
+      if (offline && ctx.currentTime === 0) h.gain.value = level;
+      else h.gain.setTargetAtTime(level, ctx.currentTime, 0.4);
+    }
+  }
 
   function pump(until = ctx.currentTime + LOOKAHEAD) {
     if (!nodes) return;

@@ -11,8 +11,11 @@ export function pulse({ lives, max, danger = 0 }) {
   if (!(lives > 0)) return null;
   const fear = FEAR[Math.min(lives, FEAR.length - 1)] * (lives >= max ? 0.55 : 1); // nothing lost yet
   const scared = clamp01(danger);
-  return { bpm: 56 + 66 * fear + 34 * scared, force: Math.min(1, 0.17 + 0.46 * fear + 0.32 * scared) };
+  return { bpm: 56 + 52 * fear + 28 * scared, force: Math.min(1, 0.26 + 0.42 * fear + 0.3 * scared) };
 }
+
+/** Seconds from lub to dub. The pause after it must stay much longer, or a fast heart is only a drum. */
+export const dubAfter = (bpm) => Math.min(0.3, 0.35 * (60 / bpm));
 
 export function createHeart(ctx, bus, buffers) {
   let aim = null; // where it is going: { bpm, force }
@@ -20,17 +23,20 @@ export function createHeart(ctx, bus, buffers) {
   let last = 0, next = 0;
   let fading = 0; // beats left to a dead heart
 
+  // one valve closing: a soft, round knock with no edge to it, felt more than heard
   function thud(t, level, low, dur) {
-    const v = createVoice(ctx, bus, { level, send: 0.04 });
-    tone(v, { t, freq: low, to: low * 0.56, gain: 0.5, dur, attack: 0.012 });
-    // small speakers play nothing that low: this part is what they are for
-    tone(v, { t, freq: low * 1.95, to: low * 1.1, gain: 0.3, dur: dur * 0.7, attack: 0.008 });
-    noise(v, buffers.brown, { t, dur: 0.07, type: 'lowpass', freq: 260, gain: 0.3, attack: 0.008 });
+    const v = createVoice(ctx, bus, { level, send: 0 }); // inside the head, not in the room
+    tone(v, { t, freq: low, to: low * 0.68, gain: 0.5, dur, attack: 0.016 });
+    // small speakers play nothing that low: these two are what they are for
+    tone(v, { t, freq: low * 1.8, to: low * 1.2, gain: 0.42, dur: dur * 0.72, attack: 0.012 });
+    tone(v, { t, freq: low * 2.9, to: low * 1.8, gain: 0.17, dur: dur * 0.45, attack: 0.01 });
+    noise(v, buffers.brown, { t, dur: 0.1, type: 'lowpass', freq: 190, gain: 0.35, attack: 0.014 });
   }
 
+  // lub, long and low; dub, short and higher; then the pause
   function beat(t) {
-    thud(t, force, 68, 0.23);
-    thud(t + Math.max(0.16, 0.31 - (bpm - 56) * 0.0015), force * 0.66, 84, 0.16);
+    thud(t, force, 60, 0.21);
+    thud(t + dubAfter(bpm), force * 0.62, 80, 0.13);
   }
 
   return {

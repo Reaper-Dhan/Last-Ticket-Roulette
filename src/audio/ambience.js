@@ -95,6 +95,11 @@ export function createAmbience(ctx, bus, buffers, state) {
   // one axle crossing a joint: a knock in the floor and a short ring of iron
   function clack(t, level, pan) {
     const v = voice({ send: 0.12, pan, level });
+    if (mode === 'play') { // no weight in it at the table: a deep da-dum would pass for somebody's heart
+      noise(v, buffers.white, { t, dur: 0.035, freq: rand(1500, 2300), q: 3, gain: 0.05, attack: 0.002 });
+      noise(v, buffers.white, { t, dur: 0.06, freq: rand(620, 820), q: 1.6, gain: 0.05, attack: 0.003 });
+      return;
+    }
     noise(v, buffers.brown, { t, dur: 0.11, type: 'lowpass', freq: rand(380, 520), gain: 0.34, attack: 0.004 });
     tone(v, { t, freq: rand(78, 92), to: 52, gain: 0.11, dur: 0.12, attack: 0.005 });
     noise(v, buffers.white, { t, dur: 0.045, freq: rand(1500, 2100), q: 4, gain: 0.05, attack: 0.002 });
