@@ -1,3 +1,4 @@
+import { themeOf } from './themes.js';
 import { PROLOGUE, CHAPTERS, CHOICES, EPILOGUES, DEFEATS, DUEL_END, LAST_END } from './ui/story.js';
 import { createUI, EMOTES } from './ui/index.js';
 import { load, save, prefersReducedMotion } from './ui/store.js';
@@ -79,6 +80,10 @@ async function boot() {
     attempt(() => scene?.setReducedMotion(reducedMotion()));
     attempt(() => scene?.setBlood(settings.blood));
   };
+  const applyTheme = () => {
+    document.documentElement.dataset.theme = settings.theme; // the menus' colours: see style.css
+    attempt(() => audio?.setWeather(themeOf(settings.theme).weather));
+  };
   let sceneMode = 'title';
   const setMode = (mode) => {
     sceneMode = mode;
@@ -137,7 +142,8 @@ async function boot() {
         save(settings);
         if (['master', 'music', 'sfx', 'mute'].includes(key)) applyVolume();
         if (key === 'reducedMotion' || key === 'blood') applyMotion();
-        if (key === 'quality') rebuildScene();
+        if (key === 'theme') applyTheme();
+        if (key === 'quality' || key === 'theme') rebuildScene();
         if (key === 'assist') ui.render();
       },
     },
@@ -156,10 +162,14 @@ async function boot() {
   if (!hasWebGL()) return noWebGL();
 
   audio = attempt(() => audioModule?.createAudio()) ?? null;
+  applyTheme();
 
   // ---------- scene ----------
-  async function buildScene() {
+  const look = () => `${settings.quality} ${settings.theme}`;
+  let built = null; // the look the present scene was built with
+  async function buildScene(from = null) {
     if (!sceneModule) throw new Error('scene module unavailable');
+    const wanted = look(); // the choice may change again while this one is being built
     scene = await sceneModule.createScene(canvas, {
       onPick: pick,
       onHover: hover,
@@ -170,21 +180,28 @@ async function boot() {
         if (name === 'fire') onShot?.();
       },
       quality: settings.quality,
+      theme: settings.theme,
+      from,
     });
+    built = wanted;
     applyMotion();
   }
   let building = null;
-  async function rebuildScene() {
-    await building;
-    building = (async () => {
-      const old = scene;
-      scene = null;
-      attempt(() => old?.dispose());
-      const fresh = canvas.cloneNode(false);
-      canvas.replaceWith(fresh);
-      canvas = fresh;
+  /** Swap the scene for one with the present look. One at a time: a choice made meanwhile is built next. */
+  function rebuildScene() {
+    building ??= (async () => {
       try {
-        await buildScene();
+        while (built !== look()) {
+          await new Promise((r) => setTimeout(r, 40)); // let the menu show the choice first
+          const old = scene;
+          scene = null;
+          if (old && built.split(' ')[0] === settings.quality) { await buildScene(old); continue; }
+          attempt(() => old?.dispose());
+          const fresh = canvas.cloneNode(false);
+          canvas.replaceWith(fresh);
+          canvas = fresh;
+          await buildScene();
+        }
         if (sceneSeats) attempt(() => scene.setSeats(sceneSeats));
         if (session && ui.view) attempt(() => scene.sync(ui.view));
         setMode(sceneMode);
@@ -192,8 +209,11 @@ async function boot() {
       } catch (err) {
         console.warn(err);
         noWebGL();
+      } finally {
+        building = null;
       }
     })();
+    return building;
   }
   try {
     await buildScene();
@@ -675,6 +695,7 @@ async function boot() {
     window.__h6 = {
       get session() { return session; },
       get scene() { return scene; },
+      get look() { return building ? null : built; },
       get view() { return ui.view; },
       get legal() { return legal; },
       step: (action) => perform(action),

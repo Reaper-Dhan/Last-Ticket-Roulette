@@ -1,4 +1,5 @@
 // Everything that opens over the table: notice, title, lobby, rules, settings, pause, endings.
+import { THEMES } from '../themes.js';
 import { MARK } from './marks.js';
 import { ICON } from './icons.js';
 import { PROLOGUE, CHAPTERS, EPILOGUES, PREMISE } from './story.js';
@@ -63,7 +64,7 @@ export function createScreens(root, { settings, items, on, hud }) {
         <button type="button" class="primary iron" data-cmd="solo">Solo story <small>you against the Conductor</small></button>
         <div class="pair"><button type="button" class="primary iron" data-cmd="coop">Co-op <small>with a friend, against him</small></button>
         <button type="button" class="primary iron" data-cmd="duel">Duel <small>against a friend</small></button></div>
-        <div class="pair"><button type="button" data-cmd="rules">How it works</button><button type="button" data-cmd="settings">Settings</button></div>
+        <div class="pair three"><button type="button" data-cmd="themes">Themes</button><button type="button" data-cmd="rules">How it works</button><button type="button" data-cmd="settings">Settings</button></div>
         ${settings.prologue ? '<button type="button" data-cmd="story">The story so far</button>' : ''}
       </div>
       ${settings.best ? `<p class="small">Best journey so far: ${settings.best} of 3 parts.</p>` : ''}`);
@@ -262,6 +263,35 @@ export function createScreens(root, { settings, items, on, hud }) {
     sheet.querySelector('select').value = settings.quality;
   }
 
+  /** Pick how the train looks. The choice is applied behind the open list, so it can be seen at once. */
+  function themes(back) {
+    const now = Object.hasOwn(THEMES, settings.theme) ? settings.theme : 'winter';
+    open('themes', `
+      <h2 id="dlg-title">Themes</h2>
+      <p class="small">Changes the look and sound of the train, for you only. The rules stay the same.</p>
+      <div class="themes" role="radiogroup" aria-labelledby="dlg-title">${Object.entries(THEMES).map(([id, t]) => `
+        <button type="button" role="radio" aria-checked="${id === now}" data-look="${id}" ${id === now ? 'data-focus' : ''}><i class="look"></i><span><b>${t.name}</b><small>${t.blurb}</small></span></button>`).join('')}
+      </div>
+      <button type="button" class="primary" data-cmd="close">Done</button>`, { onClose: back || hide });
+    const looks = [...sheet.querySelectorAll('[data-look]')];
+    const choose = (b) => {
+      if (b.getAttribute('aria-checked') === 'true') return;
+      on.gesture();
+      on.click();
+      for (const x of looks) x.setAttribute('aria-checked', String(x === b));
+      on.setting('theme', b.dataset.look);
+    };
+    looks.forEach((b, i) => {
+      b.addEventListener('click', () => choose(b));
+      b.addEventListener('keydown', (e) => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        looks[(i + step + looks.length) % looks.length].focus();
+      });
+    });
+  }
+
   function pause(online, mode) {
     open('pause', `
       <p class="stamp-label">${online ? 'The train keeps moving' : 'Paused'}</p>
@@ -270,7 +300,7 @@ export function createScreens(root, { settings, items, on, hud }) {
       <div class="stack">
         <button type="button" class="primary" data-cmd="close" data-focus>Return to the table</button>
         <button type="button" data-cmd="rules">How it works</button>
-        <button type="button" data-cmd="settings">Settings</button>
+        <div class="pair"><button type="button" data-cmd="themes">Themes</button><button type="button" data-cmd="settings">Settings</button></div>
         <button type="button" data-cmd="quit">${online ? 'Leave the room' : 'Leave the train'}</button>
       </div>`, { onClose: hide });
   }
@@ -365,6 +395,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     const back = from === 'title' ? title : from === 'pause' ? () => pause(on.online(), on.mode()) : hide;
     if (cmd === 'rules') rules(back);
     else if (cmd === 'settings') settingsPanel(back);
+    else if (cmd === 'themes') themes(back);
     else if (cmd === 'story') archive();
     else if (cmd === 'close') dismiss();
     else if (cmd === 'solo') { hide(); on.solo(); }
@@ -398,7 +429,7 @@ export function createScreens(root, { settings, items, on, hud }) {
   });
 
   return {
-    title, lastMenu, rematchState, lobby, lobbyRooms, lobbyError, lobbyBusy, waiting, rules, settings: settingsPanel, pause, ending, story, choice, message, contentNote, hide, dismiss,
+    title, lastMenu, rematchState, lobby, lobbyRooms, lobbyError, lobbyBusy, waiting, rules, settings: settingsPanel, themes, pause, ending, story, choice, message, contentNote, hide, dismiss,
     get name() { return dialog?.name ?? null; },
   };
 }
