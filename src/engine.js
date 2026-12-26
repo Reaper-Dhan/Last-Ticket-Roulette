@@ -1,0 +1,456 @@
+// Hollow Six rules engine: pure, seedable, no DOM / three / node APIs. See CONTRACT.md.
+
+const item = (id, name, cost, blurb) => Object.freeze({ id, name, cost, blurb });
+
+export const ITEMS = Object.freeze({
+  fork: item('fork', 'Tuning Fork', 1, 'Learn whether the chambered shell is live. Only you hear it.'),
+  timetable: item('timetable', 'Timetable', 1, 'Learn one unknown later shell, by its place in the gun.'),
+  brake: item('brake', 'Brake Cord', 1, 'Eject the chambered shell. Everyone sees it.'),
+  thermos: item('thermos', 'Thermos', 2, 'Regain 1 life. With a partner, you may pour it for them.'),
+  coal: item('coal', 'Hot Coal', 1, 'If the chambered shell is live, it hits for 1 more.'),
+  points: item('points', 'Points Lever', 2, 'Swap the chambered shell with the last one in the gun.'),
+  badge: item('badge', 'Brass Badge', 2, 'The next live shell that hits you costs 1 life less.'),
+  whistle: item('whistle', 'Whistle', 2, 'One opponent cannot buy or use items on their next turn.'),
+});
+
+// `conExtra`: lives the Conductor gets on top, in co-op only.
+const round = (name, lives, load, conExtra) => Object.freeze({ name, lives, load, conExtra });
+
+// Every load fills the tube. Halfway through it, the trolley comes by and restocks the rack.
+export const MAGAZINE = 12;
+export const TROLLEY_AT = 6;
+
+export const ROUNDS = Object.freeze([
+  round('Departure', 3, MAGAZINE, 1),
+  round('Tunnel', 4, MAGAZINE, 1),
+  round('Terminus', 5, MAGAZINE, 2),
+]);
+
+// Last Ticket is a single round of its own.
+export const ROUNDS_LAST = Object.freeze([round('Last Ticket', 4, MAGAZINE, 0)]);
+
+const mode = (id, order, teams, bestOf) =>
+  Object.freeze({
+    id,
+    order: Object.freeze(order),
+    seats: Object.freeze([...new Set(order)]),
+    teams: Object.freeze(Object.fromEntries(Object.entries(teams).map(([k, v]) => [k, Object.freeze(v)]))),
+    bestOf,
+  });
+
+export const MODES = Object.freeze({
+  solo: mode('solo', ['p1', 'con'], { A: ['p1'], B: ['con'] }, null),
+  duel: mode('duel', ['p1', 'p2'], { A: ['p1'], B: ['p2'] }, 3),
+  coop: mode('coop', ['p1', 'con', 'p2', 'con'], { A: ['p1', 'p2'], B: ['con'] }, null),
+  last: mode('last', ['p1', 'p2', 'p3', 'p4'], { A: ['p1'], B: ['p2'], C: ['p3'], D: ['p4'] }, null),
+});
+
+const ITEM_IDS = Object.keys(ITEMS);
+const MAX_FARE = 9;
+const START_FARE = 2;
+const RACK_SIZE = 4;
+const BAG_SIZE = 4;
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashSeed(seed) {
+  if (typeof seed === 'number' && Number.isInteger(seed)) return seed >>> 0;
+  let h = 2166136261;
+  for (const ch of String(seed)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+// `rng` (returns 0..1) replaces the seeded generator; the server passes a cryptographic one.
+export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {} } = {}) {
+  if (!Object.hasOwn(MODES, modeId)) throw new Error(`There is no mode "${modeId}".`);
+  const last = modeId === 'last';
+  const rounds = last ? ROUNDS_LAST : ROUNDS;
+  if (!rounds[firstRound]) throw new Error(`There is no round ${firstRound}.`);
+  const M = MODES[modeId];
+  const teams = Object.keys(M.teams);
+  const noScore = () => Object.fromEntries(teams.map((t) => [t, 0]));
+  const seats = M.seats;
+  const rng = source ?? (seed === undefined || seed === null ? Math.random : mulberry32(hashSeed(seed)));
+  const int = (n) => Math.floor(rng() * n);
+  const per = (make) => Object.fromEntries(seats.map((s) => [s, make(s)]));
+
+  // Hidden: the order of the load and who has seen which shell. Never stored on `state`.
+  let shells = []; // { kind, seen: {seat: bool} }
+  let started = false;
+  let pos = 0; // index into M.order
+  let duelToss = 0;
+
+  const state = { mode: modeId, score: noScore() };
+
+  const alive = (seat) => state.lives[seat] > 0;
+  const teamOf = (seat) => teams.find((t) => M.teams[t].includes(seat));
+  const foesOf = (seat) => seats.filter((s) => teamOf(s) !== teamOf(seat) && alive(s));
+  const partnerOf = (seat) => M.teams[teamOf(seat)].find((s) => s !== seat);
+
+  // Solo and co-op: p1 opens. Duel: a coin toss, the other passenger next, then a fresh toss.
+  // Last Ticket: any seat.
+  function opener(r) {
+    if (last) return int(M.order.length);
+    if (modeId !== 'duel') return 0;
+    if (r !== 1) duelToss = int(2);
+    else duelToss = 1 - duelToss;
+    return duelToss;
+  }
+
+  function reset(r) {
+    const cfg = rounds[r];
+    const lives = per((s) => cfg.lives + (modeId === 'coop' && s === 'con' ? cfg.conExtra : 0));
+    shells = [];
+    Object.assign(state, {
+      round: r,
+      turn: M.order[0],
+      phase: 'play',
+      seats: [...seats],
+      lives,
+      maxLives: { ...lives },
+      fare: per(() => START_FARE),
+      heat: 0,
+      damage: 1,
+      coal: false,
+      rack: Array(RACK_SIZE).fill(null),
+      bag: per(() => []),
+      badge: per(() => false),
+      silenced: per(() => false),
+      loadSize: 0,
+      shellIndex: 0,
+      blankLeft: 0,
+      liveLeft: 0,
+      winner: null,
+    });
+    // Public, Last Ticket only: the survivor, and who last aimed at each seat.
+    if (last) Object.assign(state, { winnerSeat: null, grudge: per(() => null) });
+  }
+  reset(firstRound);
+
+  function reload(events) {
+    const size = rounds[state.round].load;
+    const counts = [];
+    for (let k = 1; k < size; k++) if (k / size >= 0.33 && k / size <= 0.56) counts.push(k);
+    const live = counts[int(counts.length)];
+    shells = Array.from({ length: size }, (_, i) => ({ kind: i < live ? 'live' : 'blank', seen: per(() => false) }));
+    for (let i = size - 1; i > 0; i--) {
+      const j = int(i + 1);
+      [shells[i], shells[j]] = [shells[j], shells[i]];
+    }
+    fillRack();
+    state.loadSize = size;
+    state.shellIndex = 0;
+    state.liveLeft = live;
+    state.blankLeft = size - live;
+    events.push({ type: 'loaded', size, live, blank: size - live, rack: [...state.rack] });
+  }
+
+  const fillRack = () => { state.rack = state.rack.map((id) => id ?? ITEM_IDS[int(ITEM_IDS.length)]); };
+
+  function gainFare(seat, amount, events) {
+    const gained = Math.min(amount, MAX_FARE - state.fare[seat]);
+    if (gained <= 0) return;
+    state.fare[seat] += gained;
+    events.push({ type: 'fare', seat, amount: gained });
+  }
+
+  function beginRound(r) {
+    reset(r);
+    started = true;
+    pos = opener(r);
+    state.turn = M.order[pos];
+    const events = [{ type: 'roundStart', round: r, name: rounds[r].name, lives: { ...state.maxLives } }];
+    reload(events);
+    events.push({ type: 'turnStart', seat: state.turn, blocked: false });
+    events.push({ type: 'chamber', index: 0 });
+    return events;
+  }
+
+  // The chambered shell leaves the gun (fired or ejected).
+  function removeShell() {
+    const { kind } = shells[state.shellIndex];
+    state[kind === 'live' ? 'liveLeft' : 'blankLeft'] -= 1;
+    state.shellIndex += 1;
+    state.coal = false;
+  }
+
+  // Bring the next shell up, reloading if the gun is empty and passing the turn if asked.
+  function advance(passTurn, events) {
+    if (state.shellIndex >= state.loadSize) {
+      reload(events);
+      for (const s of seats) if (alive(s)) gainFare(s, 1, events);
+    } else if (state.shellIndex === TROLLEY_AT) {
+      fillRack();
+      events.push({ type: 'restock', rack: [...state.rack] });
+      for (const s of seats) if (alive(s)) gainFare(s, 1, events);
+    }
+    if (passTurn) {
+      state.silenced[state.turn] = false;
+      if (M.order[pos] !== state.turn) pos = M.order.indexOf(state.turn);
+      // Skip the dead, and never hand one seat two turns running while someone else can act.
+      const other = seats.some((x) => x !== state.turn && alive(x));
+      do pos = (pos + 1) % M.order.length;
+      while (!alive(M.order[pos]) || (other && M.order[pos] === state.turn));
+      state.turn = M.order[pos];
+      events.push({ type: 'turnStart', seat: state.turn, blocked: state.silenced[state.turn] });
+    }
+    events.push({ type: 'chamber', index: state.shellIndex });
+  }
+
+  function endRound(winner, events) {
+    state.winner = winner;
+    state.score[winner] += 1;
+    let over = false;
+    if (last) {
+      over = true;
+      state.phase = 'over';
+      state.winnerSeat = M.teams[winner][0];
+    } else if (modeId === 'duel') {
+      over = state.score[winner] > M.bestOf / 2;
+      state.phase = over ? 'over' : 'roundOver';
+    } else if (winner === 'B') {
+      over = true;
+      state.phase = 'lost';
+    } else {
+      over = state.round === rounds.length - 1;
+      state.phase = over ? 'won' : 'roundOver';
+    }
+    events.push({ type: 'roundEnd', winner });
+    if (over) events.push({ type: 'gameEnd', winner });
+  }
+
+  function fire(by, target, events) {
+    const { kind } = shells[state.shellIndex];
+    const damage = state.damage + (state.coal ? 1 : 0);
+    events.push({ type: 'fire', by, target, kind });
+    if (last && by !== target) state.grudge[target] = by;
+    removeShell();
+    if (kind === 'blank') {
+      gainFare(target, 1, events);
+      state.heat += 1;
+    } else {
+      const warded = state.badge[target];
+      state.badge[target] = false;
+      const amount = Math.min(state.lives[target], damage - (warded ? 1 : 0));
+      state.lives[target] -= amount;
+      events.push({ type: 'hurt', seat: target, amount, warded });
+      if (!alive(target)) {
+        state.badge[target] = false;
+        state.silenced[target] = false;
+        events.push({ type: 'out', seat: target });
+      }
+      state.heat = 0;
+    }
+    state.damage = Math.min(3, 1 + Math.floor(state.heat / 3));
+    events.push({ type: 'heat', heat: state.heat, damage: state.damage });
+    const standing = teams.filter((t) => M.teams[t].some(alive));
+    if (standing.length === 1) return endRound(standing[0], events);
+    advance(!(kind === 'blank' && by === target), events);
+  }
+
+  // What `seat` may know about each shell of the current load.
+  function knownTo(seat) {
+    const deduced = state.blankLeft === 0 ? 'live' : state.liveLeft === 0 ? 'blank' : null;
+    return shells.map((c, i) => (i < state.shellIndex || c.seen[seat] ? c.kind : deduced));
+  }
+
+  const unknownLater = (seat) => knownTo(seat).flatMap((k, i) => (i > state.shellIndex && k === null ? [i] : []));
+
+  // The seats a whistle may still be blown at.
+  const deafTargets = (seat) => foesOf(seat).filter((s) => !state.silenced[s]);
+
+  // Why an action is not allowed, or null if it is.
+  function refusal(seat, action) {
+    if (!seats.includes(seat)) return `There is no seat "${seat}" at this table.`;
+    if (!started) return 'The game has not started yet.';
+    if (state.phase !== 'play') return 'The round is over.';
+    if (seat !== state.turn) return 'It is not your turn.';
+    switch (action?.type) {
+      case 'shoot':
+        if (!seats.includes(action.target)) return 'There is nobody there to aim at.';
+        return alive(action.target) ? null : 'They are already out.';
+      case 'buy': {
+        if (state.silenced[seat]) return 'The whistle is ringing: no items this turn.';
+        const slot = action.slot;
+        const id = Number.isInteger(slot) && slot >= 0 && slot < RACK_SIZE ? state.rack[slot] : null;
+        if (!id) return 'That shop slot is empty.';
+        if (state.bag[seat].length >= BAG_SIZE) return 'Your hands are full: four items at most.';
+        if (state.fare[seat] < ITEMS[id].cost) return `Not enough coins for the ${ITEMS[id].name}.`;
+        return null;
+      }
+      case 'use':
+        return useRefusal(seat, action);
+      case 'give': {
+        if (modeId !== 'coop') return 'There is nobody to hand it to.';
+        if (!held(seat, action.index)) return 'There is no item there.';
+        if (action.to !== partnerOf(seat)) return 'You can only hand items to your partner.';
+        if (!alive(action.to)) return 'Your partner is out.';
+        return state.bag[action.to].length >= BAG_SIZE ? "Your partner's hands are full." : null;
+      }
+      default:
+        return 'Unknown action.';
+    }
+  }
+
+  function held(seat, index) {
+    return Number.isInteger(index) && index >= 0 ? state.bag[seat][index] : undefined;
+  }
+
+  function useRefusal(seat, { index, target }) {
+    if (state.silenced[seat]) return 'The whistle is ringing: no items this turn.';
+    const id = held(seat, index);
+    if (!id) return 'There is no item there.';
+    const aimed = target !== undefined && target !== null;
+    if (id === 'thermos') {
+      const who = aimed ? target : seat;
+      if (who !== seat && !(modeId === 'coop' && who === partnerOf(seat))) return 'You cannot pour it for them.';
+      if (!alive(who)) return 'Your partner is out.';
+      return state.lives[who] >= state.maxLives[who] ? 'Those lives are already full.' : null;
+    }
+    if (id === 'whistle') {
+      const open = deafTargets(seat);
+      if (!aimed) {
+        if (foesOf(seat).length > 1) return 'Choose who the whistle is for.';
+        return open.length ? null : 'They are already deafened.';
+      }
+      return open.includes(target) ? null : 'The whistle will do nothing there.';
+    }
+    if (aimed && target !== seat) return `The ${ITEMS[id].name} is not aimed at anyone.`;
+    if (id === 'coal' && state.coal) return 'This shell already has coal on it.';
+    if (id === 'points' && state.loadSize - state.shellIndex < 2) return 'There is no other shell to swap with.';
+    if (id === 'timetable' && unknownLater(seat).length === 0) return 'The timetable has nothing new to tell you.';
+    if (id === 'badge' && state.badge[seat]) return 'You already wear a badge.';
+    return null;
+  }
+
+  function reveal(seat, position, source, events) {
+    shells[position].seen[seat] = true;
+    events.push({ type: 'reveal', seat, position, kind: shells[position].kind, source });
+  }
+
+  function useItem(seat, { index, target }, events) {
+    const id = state.bag[seat][index];
+    const later = id === 'timetable' ? unknownLater(seat) : null;
+    const who =
+      id === 'thermos' ? (target ?? seat) : id === 'whistle' ? (target ?? deafTargets(seat)[0]) : undefined;
+    state.bag[seat].splice(index, 1);
+    events.push({ type: 'use', seat, id, index, ...(who === undefined ? {} : { target: who }) });
+    switch (id) {
+      case 'fork':
+        reveal(seat, state.shellIndex, 'fork', events);
+        break;
+      case 'timetable':
+        reveal(seat, later[int(later.length)], 'timetable', events);
+        break;
+      case 'brake':
+        events.push({ type: 'eject', kind: shells[state.shellIndex].kind });
+        removeShell();
+        advance(false, events);
+        break;
+      case 'thermos':
+        state.lives[who] += 1;
+        events.push({ type: 'heal', seat: who, amount: 1 });
+        break;
+      case 'coal':
+        state.coal = true;
+        events.push({ type: 'coal' });
+        break;
+      case 'points': {
+        const i = state.shellIndex;
+        const last = state.loadSize - 1;
+        [shells[i], shells[last]] = [shells[last], shells[i]];
+        state.coal = false;
+        events.push({ type: 'swap' });
+        break;
+      }
+      case 'badge':
+        state.badge[seat] = true;
+        events.push({ type: 'badge', seat });
+        break;
+      case 'whistle':
+        state.silenced[who] = true;
+        events.push({ type: 'silenced', seat: who });
+        break;
+    }
+  }
+
+  function newMatch() {
+    state.score = noScore();
+    return beginRound(firstRound);
+  }
+
+  return {
+    get state() {
+      return state;
+    },
+    names: { ...names },
+    start: newMatch,
+    // A fresh match between the same seats (duel and Last Ticket).
+    rematch() {
+      if (!(modeId === 'duel' || last) || state.phase !== 'over') throw new Error('There is no rematch to be had yet.');
+      return newMatch();
+    },
+    nextRound() {
+      if (state.phase !== 'roundOver') throw new Error('There is no next round yet.');
+      return beginRound(state.round + 1);
+    },
+    retryRound() {
+      if (state.phase !== 'lost') throw new Error('Only a lost round can be retried.');
+      return beginRound(state.round);
+    },
+    act(seat, action) {
+      const why = refusal(seat, action);
+      if (why) throw new Error(why);
+      const events = [];
+      if (action.type === 'shoot') fire(seat, action.target, events);
+      else if (action.type === 'use') useItem(seat, action, events);
+      else if (action.type === 'give') {
+        const [id] = state.bag[seat].splice(action.index, 1);
+        state.bag[action.to].push(id);
+        events.push({ type: 'give', seat, to: action.to, id });
+      } else {
+        const id = state.rack[action.slot];
+        const { cost } = ITEMS[id];
+        state.fare[seat] -= cost;
+        state.rack[action.slot] = null;
+        state.bag[seat].push(id);
+        events.push({ type: 'buy', seat, slot: action.slot, id, cost });
+      }
+      return events;
+    },
+    legal(seat) {
+      if (!started || state.phase !== 'play' || seat !== state.turn) return [];
+      const all = seats.map((target) => ({ type: 'shoot', target }));
+      state.rack.forEach((_, slot) => all.push({ type: 'buy', slot }));
+      state.bag[seat].forEach((id, index) => {
+        if (id === 'whistle') for (const target of foesOf(seat)) all.push({ type: 'use', index, target });
+        else all.push({ type: 'use', index });
+        if (modeId === 'coop' && seat !== 'con') {
+          const to = partnerOf(seat);
+          if (id === 'thermos') all.push({ type: 'use', index, target: to });
+          all.push({ type: 'give', index, to });
+        }
+      });
+      return all.filter((a) => !refusal(seat, a));
+    },
+    view(seat) {
+      return { ...structuredClone(state), known: knownTo(seat) };
+    },
+    eventsFor(seat, events) {
+      return events.map((e) => {
+        const copy = structuredClone(e);
+        if (copy.type === 'reveal' && copy.seat !== seat) delete copy.kind;
+        return copy;
+      });
+    },
+  };
+}
