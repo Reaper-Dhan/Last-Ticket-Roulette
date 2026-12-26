@@ -1,0 +1,668 @@
+import { PROLOGUE, CHAPTERS, CHOICES, EPILOGUES, DEFEATS, DUEL_END, LAST_END } from './ui/story.js';
+import { createUI, EMOTES } from './ui/index.js';
+import { load, save, prefersReducedMotion } from './ui/store.js';
+import { itemTable } from './ui/items.js';
+import { createLocalSession, createNetSession, hasSavedSeat } from './ui/session.js';
+
+// glob keeps a missing or broken module from taking the whole page down
+const modules = import.meta.glob(['./engine.js', './ai.js', './net.js', './scene/index.js', './audio/index.js']);
+const tryImport = async (path) => {
+  try {
+    return await modules[path]?.();
+  } catch (err) {
+    console.warn(`Could not load ${path}`, err);
+    return undefined;
+  }
+};
+
+const params = new URLSearchParams(location.search);
+const fast = params.has('fast');
+const speed = fast ? 0.1 : 1;
+const seedParam = params.has('seed') ? Number(params.get('seed')) : null;
+
+const settings = load();
+const reducedMotion = () => settings.reducedMotion ?? prefersReducedMotion();
+
+// Never let one broken or silent module stall the turn loop.
+async function safe(fn, limit = 4000) {
+  let timer;
+  try {
+    await Promise.race([fn(), new Promise((r) => { timer = setTimeout(r, limit); })]);
+  } catch (err) {
+    console.warn(err);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const attempt = (fn) => {
+  try { return fn(); } catch (err) { console.warn(err); return undefined; }
+};
+
+function hasWebGL() {
+  try {
+    return !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+
+const FALLBACK_ROUNDS = [{ name: 'Departure' }, { name: 'Tunnel' }, { name: 'Terminus' }];
+
+async function boot() {
+  const root = document.getElementById('ui');
+  let canvas = document.getElementById('stage');
+  const [engine, ai, netModule, sceneModule, audioModule] = await Promise.all(
+    ['./engine.js', './ai.js', './net.js', './scene/index.js', './audio/index.js'].map(tryImport),
+  );
+
+  let session = null;
+  let scene = null;
+  let audio = null;
+  let epoch = 0; // bumps whenever the current table is abandoned
+  let queue = [];
+  let running = false;
+  let legal = null;
+  let paused = false;
+  let resume = [];
+  let guided = false;
+  let endPending = false;
+  let sceneSeats = null;
+  let onShot = null; // waiting for the trigger to be pulled
+
+  const sfx = (name, opts) => attempt(() => audio?.play(name, opts));
+  const applyVolume = () => {
+    attempt(() => audio?.setVolume({ master: settings.master, music: settings.music, sfx: settings.sfx }));
+    attempt(() => audio?.mute(settings.mute));
+  };
+  const applyMotion = () => {
+    document.documentElement.classList.toggle('reduced', reducedMotion());
+    attempt(() => scene?.setReducedMotion(reducedMotion()));
+    attempt(() => scene?.setBlood(settings.blood));
+  };
+  let sceneMode = 'title';
+  const setMode = (mode) => {
+    sceneMode = mode;
+    attempt(() => scene?.setMode(mode));
+    attempt(() => audio?.setMode(mode));
+  };
+
+  let unlocked = false;
+  function gesture() {
+    if (unlocked) return;
+    unlocked = true;
+    attempt(() => audio?.unlock()?.catch?.((e) => console.warn(e)));
+    applyVolume();
+    attempt(() => audio?.setMode(sceneMode));
+  }
+
+  const ui = createUI(root, {
+    items: itemTable(engine?.ITEMS),
+    rounds: engine?.ROUNDS ?? FALLBACK_ROUNDS,
+    settings,
+    speed,
+    on: {
+      gesture,
+      consider: (seat) => attempt(() => scene?.consider(canAct() ? seat : null)),
+      click: () => sfx('click'),
+      reducedMotion,
+      online: () => !!session?.online,
+      mode: () => session?.mode,
+      lastSolo: startLast,
+      begin: () => session?.begin?.(),
+      rematch: () => advance('rematch'),
+      action: (action) => perform(action),
+      emote: (id) => sendEmote(id),
+      solo: startSolo,
+      again: startSolo,
+      create: (mode, name) => goOnline((s) => s.create(mode, name)),
+      join: (code, name) => goOnline((s) => s.join(code, name)),
+      next: () => advance('next'),
+      retry: () => advance('retry'),
+      quit,
+      saved: () => save(settings),
+      opened() { if (session && !session.online) paused = true; },
+      closed() {
+        paused = false;
+        resume.splice(0).forEach((r) => r());
+      },
+      changed: () => queueMicrotask(() => { refreshReady(); showEnding(); }),
+      skipGuide() { settings.guided = true; guided = false; save(settings); },
+      setting(key, value) {
+        settings[key] = value;
+        save(settings);
+        if (['master', 'music', 'sfx', 'mute'].includes(key)) applyVolume();
+        if (key === 'reducedMotion' || key === 'blood') applyMotion();
+        if (key === 'quality') rebuildScene();
+        if (key === 'assist') ui.render();
+      },
+    },
+  });
+  const { screens } = ui;
+
+  const failed = (heading, body) => {
+    ui.show(false);
+    screens.message(heading, body);
+  };
+  if (!engine) return failed('The train is not running', 'The game rules failed to load. Reload the page to try again.');
+  const noWebGL = () => failed(
+    'The dining car is dark',
+    'This game needs WebGL 2 to draw its 3D table. Turn on hardware acceleration or try a current version of Firefox, Chrome, Edge or Safari.',
+  );
+  if (!hasWebGL()) return noWebGL();
+
+  audio = attempt(() => audioModule?.createAudio()) ?? null;
+
+  // ---------- scene ----------
+  async function buildScene() {
+    if (!sceneModule) throw new Error('scene module unavailable');
+    scene = await sceneModule.createScene(canvas, {
+      onPick: pick,
+      onHover: hover,
+      onFrame: (points, busy) => ui.anchor(points, busy),
+      // the scene times its own sounds: a shot is heard on the exact flash or click
+      onCue: (name, opts) => {
+        attempt(() => audio?.play(name, opts));
+        if (name === 'fire') onShot?.();
+      },
+      quality: settings.quality,
+    });
+    applyMotion();
+  }
+  let building = null;
+  async function rebuildScene() {
+    await building;
+    building = (async () => {
+      const old = scene;
+      scene = null;
+      attempt(() => old?.dispose());
+      const fresh = canvas.cloneNode(false);
+      canvas.replaceWith(fresh);
+      canvas = fresh;
+      try {
+        await buildScene();
+        if (sceneSeats) attempt(() => scene.setSeats(sceneSeats));
+        if (session && ui.view) attempt(() => scene.sync(ui.view));
+        setMode(sceneMode);
+        refreshReady();
+      } catch (err) {
+        console.warn(err);
+        noWebGL();
+      }
+    })();
+  }
+  try {
+    await buildScene();
+  } catch (err) {
+    console.warn(err);
+    return noWebGL();
+  }
+
+  // ---------- turn loop ----------
+  const canAct = () => !!session && !running && !screens.name && !(session.online && (!session.connected || session.pending))
+    && ui.view?.phase === 'play' && ui.view.turn === session.seat;
+
+  function refreshReady() {
+    const ready = canAct();
+    ui.setReady(ready);
+    attempt(() => scene?.setInteractive(ready));
+  }
+
+  const gate = async () => {
+    while (paused) await new Promise((r) => resume.push(r));
+  };
+
+  function tension(view) {
+    const values = Object.values(view.lives ?? {}).filter((n) => n > 0);
+    const low = values.includes(1) ? 0.6 : values.includes(2) ? 0.35 : 0.1;
+    attempt(() => audio?.setTension(Math.min(1, low + ((view.damage ?? 1) - 1) * 0.15 + view.round * 0.1)));
+  }
+
+  async function playEvent(e, view) {
+    const animate = () => safe(() => scene?.play(e, view), fast ? 500 : 4000);
+    const words = () => safe(() => ui.play(e, view), 8000);
+    if (e.type === 'fire' && scene?.cues) {
+      // nothing may say live or blank before the trigger is pulled
+      const pulled = new Promise((resolve) => { onShot = resolve; });
+      const shown = animate().then(() => onShot?.());
+      await pulled;
+      onShot = null;
+      await Promise.all([shown, words()]);
+      return;
+    }
+    await Promise.all([animate(), safe(() => audio?.play(e.type, e), 1200), words()]);
+  }
+
+  /** Both kinds of session feed this. */
+  function emit(batch) {
+    queue.push(batch);
+    pump();
+  }
+
+  async function pump() {
+    if (running) return;
+    const mine = epoch;
+    running = true;
+    refreshReady();
+    for (;;) {
+      while (queue.length) {
+        await gate();
+        if (mine !== epoch) return;
+        const batch = queue.shift();
+        await playBatch(batch, mine);
+        if (mine !== epoch) return;
+      }
+      if (!session?.aiTurn()) break;
+      await session.drive(gate);
+      if (mine !== epoch) return;
+    }
+    running = false;
+    settle();
+  }
+
+  async function playBatch({ events, view, legal: nextLegal, fresh }, mine) {
+    const first = !ui.view;
+    // a rejoin arrives as a view with nothing to play
+    if (first || !events.length) {
+      ui.sync(view, nextLegal);
+      if (!fresh && !events.length) attempt(() => scene?.sync(view));
+    }
+    if (events.length) {
+      endPending = false;
+      if (screens.name === 'ending') { screens.hide(); setMode('play'); }
+      // far behind (hidden tab, slow machine): record what happened without animating it
+      const quick = queue.length >= 2 || document.hidden;
+      for (const e of events) {
+        await gate();
+        if (mine !== epoch) return;
+        if (quick) await ui.play(e, view, true);
+        else await playEvent(e, view);
+        if (mine !== epoch) return;
+      }
+    }
+    legal = nextLegal;
+    ui.sync(view, nextLegal);
+    attempt(() => scene?.sync(view));
+    tension(view);
+  }
+
+  function settle() {
+    const view = ui.view;
+    if (!view) return;
+    refreshReady();
+    if (view.phase === 'play') {
+      ui.contextHint();
+      return;
+    }
+    endPending = true;
+    showEnding();
+  }
+
+  function showEnding() {
+    if (!endPending || running || !session || !ui.view || (screens.name && screens.name !== 'pause')) return;
+    endPending = false;
+    finish(ui.view);
+  }
+
+  function finishLast(view) {
+    const won = view.winnerSeat === session.seat;
+    attempt(() => scene?.setInteractive(false));
+    setMode(won ? 'win' : 'lose');
+    const { title: heading, ...tale } = won ? LAST_END.won : LAST_END.lost;
+    screens.ending({ heading, tale, standings: ui.standings(view.winnerSeat), cmd: 'rematch', go: 'Rematch' });
+  }
+
+  function finish(view) {
+    if (session.mode === 'last') return finishLast(view);
+    const team = session.seat === 'p2' && session.mode === 'duel' ? 'B' : 'A';
+    const winner = view.winner ?? (view.phase === 'won' ? 'A' : view.phase === 'lost' ? 'B' : null);
+    const won = winner === team;
+    const final = view.phase === 'won' || view.phase === 'over';
+    const duel = session.mode === 'duel';
+    const section = (engine.ROUNDS ?? FALLBACK_ROUNDS)[view.round]?.name ?? '';
+    if (!duel) settings.best = Math.max(settings.best, won ? view.round + 1 : view.round);
+    if (guided) {
+      guided = false;
+      settings.guided = true;
+      ui.setGuiding(false);
+    }
+    save(settings);
+    attempt(() => scene?.setInteractive(false));
+    setMode(final || view.phase === 'lost' ? (won ? 'win' : 'lose') : 'play');
+
+    const score = duel && view.score ? ` Sections ${view.score[team] ?? 0} to ${view.score[team === 'A' ? 'B' : 'A'] ?? 0}.` : '';
+    // the story moves on with every section won against the Conductor
+    const chapter = !duel && won ? CHAPTERS[view.round] : null;
+    if (chapter) {
+      settings.chapters = Math.max(settings.chapters, view.round + 1);
+      save(settings);
+    }
+    if (chapter && final) return screens.choice(chapter, CHOICES, epilogue);
+    let end;
+    if (view.phase === 'roundOver' && chapter) {
+      end = { heading: chapter.title, tale: chapter, cmd: 'next', go: 'Next section' };
+    } else if (view.phase === 'roundOver') {
+      end = {
+        heading: duel ? (won ? `${section} is yours` : `${section} goes to your rival`) : `${section} is behind you`,
+        body: `The train runs on.${score}`,
+        cmd: 'next',
+        go: 'Next section',
+      };
+    } else if (view.phase === 'lost') {
+      end = { heading: `Stopped at ${section}`, body: DEFEATS[view.round] ?? DEFEATS[0], cmd: 'retry', go: 'Run this section again' };
+    } else if (duel) {
+      end = { heading: won ? 'You keep your seat' : 'Your rival keeps their seat', body: `${won ? DUEL_END.won : DUEL_END.lost}${score}`, cmd: 'rematch', go: 'Rematch' };
+    } else {
+      end = { heading: 'The end of the line', body: 'The Conductor has your seat now.', cmd: session.online ? null : 'again', go: 'Board again' };
+    }
+    screens.ending({ ...end, quote: settings.captions ? ui.caption.replace(/[“”]/g, '') : '' });
+  }
+
+  function epilogue(id) {
+    settings[id === 'red' ? 'endRed' : 'endDoor'] = true;
+    settings.prologue = true;
+    save(settings);
+    // red: his lamp finally shows stop. green: nothing has changed for him.
+    attempt(() => scene?.setLamp?.(id === 'red' ? 'angry' : 'calm'));
+    const { title: heading, ...tale } = EPILOGUES[id];
+    screens.ending({ heading, tale, cmd: session && !session.online ? 'again' : null, go: 'Board again' });
+  }
+
+  function refuse(reason) {
+    sfx('deny');
+    ui.notice(reason);
+  }
+
+  function perform(action) {
+    if (!session || screens.name) return;
+    if (ui.skipIntro()) return;
+    const view = ui.view;
+    if (!view || view.phase !== 'play') return;
+    if (session.online && !session.connected) return refuse('Not connected. Reconnecting to the train.');
+    if (running || session.pending) return refuse('One moment.');
+    if (view.turn !== session.seat) return refuse('It is not your turn.');
+    try {
+      session.act(action);
+      if (session.online) refreshReady();
+    } catch (err) {
+      refuse(err.message);
+    }
+  }
+
+  function pick(target) {
+    gesture();
+    if (!target || !canAct()) return;
+    if (ui.skipIntro()) return;
+    if (target.kind === 'self') ui.aim(session.seat, 'scene');
+    else if (target.kind === 'seat') ui.aim(target.seat, 'scene');
+    else if (target.kind === 'rack') ui.buy(target.slot);
+    else if (target.kind === 'case') ui.useItem(target.index);
+  }
+  let lastHover = '';
+  function hover(target, point) {
+    const key = target ? `${target.kind}:${target.seat ?? target.slot ?? target.index ?? ''}` : '';
+    if (key && key !== lastHover) sfx('hover');
+    lastHover = key;
+    ui.hover(canAct() ? target : null, point);
+    canvas.style.cursor = target && canAct() ? 'pointer' : '';
+  }
+
+  // ---------- tables ----------
+  function abandon() {
+    epoch++;
+    queue = [];
+    running = false;
+    endPending = false;
+    legal = null;
+    paused = false;
+    resume.splice(0).forEach((r) => r());
+    ui.sync(null, null);
+    ui.clearFeed();
+    ui.net('');
+  }
+
+  function seatTable() {
+    const { mode, seat, names, online, bots } = session;
+    ui.setTable({ mode, seat, names, online, bots });
+    sceneSeats = { mine: seat, mode, names, bots };
+    attempt(() => scene?.setSeats(sceneSeats));
+    ui.show(true);
+    setMode('play');
+  }
+
+  function startSolo() {
+    if (settings.prologue) return boardSolo();
+    screens.story(PROLOGUE, () => {
+      settings.prologue = true;
+      save(settings);
+      boardSolo();
+    }, { last: 'Sit down' });
+  }
+
+  function boardSolo() { boardLocal('solo'); }
+  function startLast() { boardLocal('last'); }
+
+  function boardLocal(mode) {
+    abandon();
+    session?.leave();
+    const seed = seedParam ?? Math.floor(Math.random() * 2 ** 31);
+    try {
+      session = createLocalSession({ engine, ai, mode, seed, speed, emit });
+      guided = !settings.guided;
+      ui.setGuiding(guided);
+      seatTable();
+      session.start();
+    } catch (err) {
+      console.warn(err);
+      failed('The train is not running', 'The game could not start. Reload the page to try again.');
+    }
+  }
+
+  const NO_SERVER = 'No game server can be reached. Online play needs the Hollow Six server (npm start). Solo works without it.';
+  let seated = false;
+  let everJoined = false;
+
+  function netSession() {
+    abandon();
+    seated = false;
+    everJoined = false;
+    const created = createNetSession({
+      net: netModule,
+      emit(batch) {
+        if (session !== created) return;
+        if (!seated) {
+          seated = true;
+          screens.hide();
+          seatTable();
+          guided = !settings.guided;
+          ui.setGuiding(guided);
+        }
+        emit(batch);
+      },
+      hooks: {
+        room(info) {
+          if (session !== created) return;
+          everJoined = true;
+          for (const p of info.players) ui.peer(p.seat, p.connected);
+          if (seated) {
+            // a seat can change hands mid-game: an AI passenger sits in
+            const bots = created.bots ?? [];
+            const before = sceneSeats?.bots ?? [];
+            ui.rename(created.names, bots);
+            if (String(bots) !== String(before)) {
+              for (const seat of bots.filter((s) => !before.includes(s))) ui.notice(`${created.names[seat]} is an AI passenger, and has taken that seat.`);
+              ui.net('');
+              sceneSeats = { ...sceneSeats, names: created.names, bots };
+              attempt(() => scene?.setSeats(sceneSeats));
+              if (ui.view) attempt(() => scene?.sync(ui.view));
+            }
+            return;
+          }
+          if (info.mode === 'last' || info.players.length < 2) screens.waiting(info);
+          else screens.lobbyBusy('Boarding…');
+        },
+        peer(seat, connected) {
+          const name = created.names[seat] ?? 'Your partner';
+          ui.peer(seat, connected);
+          if (!seated) return;
+          ui.notice(connected ? `${name} is back.` : `${name} lost the connection.`);
+          const held = created.mode === 'last' ? 'An AI covers any turn after 12 seconds; the seat is theirs for 60.' : 'Their seat is held for 60 seconds.';
+          ui.net(connected ? '' : `${name} is reconnecting. ${held}`);
+        },
+        rematch(ready) {
+          if (!ready.length) return;
+          const who = ready.map((s) => (s === created.seat ? 'you' : created.names[s] ?? s));
+          screens.rematchState(`Asking for a rematch: ${who.join(', ')}.`);
+        },
+        emote(seat, id) {
+          const text = EMOTES.find((e) => e[0] === id)?.[1];
+          if (text && seated) ui.notice(`${seat === created.seat ? 'You' : created.names[seat] ?? 'They'}: “${text}”`);
+        },
+        error(message) {
+          if (seated) refuse(message);
+          else screens.lobbyError(message);
+          refreshReady();
+        },
+        status(status) {
+          if (status === 'open') ui.net('');
+          else if (status === 'reconnecting' && everJoined) ui.net('Connection lost. Reconnecting…');
+          refreshReady();
+        },
+        unreachable() {
+          if (session !== created) return;
+          session = null;
+          // the saved seat stays, so another reload can still take it back
+          if (screens.name === 'message') return failed('Your compartment is out of reach', 'The game server did not answer. Reload the page to try for your seat again.');
+          screens.lobbyError(NO_SERVER);
+        },
+        closed(reason) {
+          if (session !== created) return;
+          // the other player leaving after the last shot must not wipe the ending
+          if (['won', 'over'].includes(ui.view?.phase)) {
+            screens.rematchState(reason || 'The room was closed.', true);
+            return;
+          }
+          session = null;
+          abandon();
+          setMode('title');
+          failed('The compartment is closed', reason || 'The room was closed.');
+        },
+      },
+    });
+    return created;
+  }
+
+  function goOnline(command) {
+    if (!netModule || !/^https?:$/.test(location.protocol)) return screens.lobbyError(NO_SERVER);
+    screens.lobbyError('');
+    screens.lobbyBusy('Contacting the station…');
+    if (!session?.online) {
+      session?.leave();
+      try {
+        session = netSession();
+      } catch (err) {
+        console.warn(err);
+        session = null;
+        return screens.lobbyError(NO_SERVER);
+      }
+    }
+    command(session);
+  }
+
+  let emoteAt = 0;
+  function sendEmote(id) {
+    if (!session?.online || Date.now() - emoteAt < 1500) return;
+    emoteAt = Date.now();
+    session.emote(id);
+  }
+
+  function advance(method) {
+    if (!session) return;
+    setMode('play');
+    try {
+      session[method]();
+    } catch (err) {
+      console.warn(err);
+      startSolo();
+    }
+  }
+
+  function quit() {
+    abandon();
+    session?.leave();
+    session = null;
+    setMode('title');
+    attempt(() => scene?.setInteractive(false));
+    screens.title();
+  }
+
+  // ---------- input ----------
+  addEventListener('keydown', (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat) return;
+    gesture();
+    const key = ev.key.toLowerCase();
+    if (key === 'escape') {
+      ev.preventDefault();
+      if (screens.name) screens.dismiss();
+      else if (!ui.cancel() && session) screens.pause(session.online, session.mode);
+      return;
+    }
+    if (ev.target.matches?.('input, select, textarea')) return;
+    if (key === 'h') {
+      ev.preventDefault();
+      if (screens.name === 'rules') screens.dismiss();
+      else if (!screens.name) screens.rules();
+      else if (screens.name === 'title') screens.rules(screens.title);
+      else if (screens.name === 'pause') screens.rules(() => screens.pause(session?.online, session?.mode));
+      return;
+    }
+    if (screens.name || !session) return;
+    const emote = EMOTES.find((e) => e[2].toLowerCase() === key);
+    const target = ui.keyTarget(key);
+    const slot = ['1', '2', '3', '4'].indexOf(key);
+    const index = ['q', 'w', 'e', 'r'].indexOf(key);
+    if (emote) sendEmote(emote[0]);
+    else if (target) ui.aim(target, 'key');
+    else if (slot >= 0) ui.buy(slot);
+    else if (index >= 0) ui.useItem(index);
+    else return;
+    ev.preventDefault();
+  });
+  addEventListener('pointerdown', gesture, { capture: true });
+  addEventListener('resize', () => attempt(() => scene?.resize()));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && session && !session.online && !screens.name && ui.view?.phase === 'play') screens.pause(false, session.mode);
+  });
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('change', applyMotion);
+
+  applyMotion();
+  applyVolume();
+  setMode('title');
+  if (hasSavedSeat() && netModule && /^https?:$/.test(location.protocol)) {
+    // a reload mid-game: take the seat back
+    session = netSession();
+    screens.title();
+    screens.message('Finding your seat', 'Reconnecting to your compartment…');
+  } else if (!settings.noticed) {
+    screens.contentNote(() => {
+      settings.noticed = true;
+      save(settings);
+      screens.title();
+    });
+  } else screens.title();
+
+  if (params.has('debug')) {
+    window.__h6 = {
+      get session() { return session; },
+      get scene() { return scene; },
+      get view() { return ui.view; },
+      get legal() { return legal; },
+      step: (action) => perform(action),
+      get busy() { return running || !!session?.pending; },
+    };
+  }
+}
+
+boot().catch((err) => {
+  console.error(err);
+  document.getElementById('ui').textContent = 'Something went wrong while setting the table. Please reload.';
+});
