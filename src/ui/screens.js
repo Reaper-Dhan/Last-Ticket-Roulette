@@ -3,7 +3,7 @@ import { THEMES } from '../themes.js';
 import { MAX_LIVES } from '../engine.js';
 import { MARK } from './marks.js';
 import { ICON } from './icons.js';
-import { STAMPS, DAILY_RIVALS, PLACE, dayOf, dailyRun, dailyText } from './record.js';
+import { STAMPS } from './record.js';
 import { PROLOGUE, CHAPTERS, EPILOGUES, PREMISE } from './story.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -30,6 +30,7 @@ export function createScreens(root, { settings, items, on, hud }) {
   }
   function hide() {
     if (!dialog) return;
+    on.hiding();
     veil.hidden = true;
     hud.inert = false;
     dialog = null;
@@ -76,8 +77,6 @@ export function createScreens(root, { settings, items, on, hud }) {
 
   function title() {
     on.hideHud();
-    const today = dayOf();
-    const done = settings.record.daily.day === today;
     open('title', `
       <h1 id="dlg-title">Hollow Six</h1>
       <p class="tagline">One 12-gauge. Six to twelve shells. Up to eight passengers, and one ticket home.</p>
@@ -86,9 +85,8 @@ export function createScreens(root, { settings, items, on, hud }) {
         <button type="button" class="primary iron" data-cmd="solo">Solo story <small>you against the Conductor</small></button>
         <div class="pair"><button type="button" class="primary iron" data-cmd="coop">Co-op <small>with a friend, against him</small></button>
         <button type="button" class="primary iron" data-cmd="duel">Duel <small>against a friend</small></button></div>
-        <div class="pair"><button type="button" class="primary iron" data-cmd="daily">Daily ticket <small>${done ? `today: ${PLACE[settings.record.daily.place]} of ${DAILY_RIVALS + 1}` : 'one game a day, the same for everyone'}</small></button>
-        <button type="button" class="primary iron" data-cmd="record">Your record <small>${settings.record.stamps.length} of ${Object.keys(STAMPS).length} stamps</small></button></div>
-        <div class="pair three"><button type="button" data-cmd="themes">Themes</button><button type="button" data-cmd="rules">How it works</button><button type="button" data-cmd="settings">Settings</button></div>
+        <div class="pair"><button type="button" data-cmd="record">Your record</button><button type="button" data-cmd="themes">Themes</button>
+        <button type="button" data-cmd="rules">How it works</button><button type="button" data-cmd="settings">Settings</button></div>
         ${settings.prologue ? '<button type="button" data-cmd="story">The story so far</button>' : ''}
       </div>
       ${settings.best ? `<p class="small">Best journey so far: ${settings.best} of 3 parts.</p>` : ''}`);
@@ -106,26 +104,6 @@ export function createScreens(root, { settings, items, on, hud }) {
         <button type="button" data-cmd="quit">Back</button>
       </div>`, { onClose: () => on.quit() });
     for (const b of sheet.querySelectorAll('[data-go]')) b.addEventListener('click', () => { on.gesture(); on.click(); hide(); go(b.dataset.go === 'on'); });
-  }
-
-  function daily() {
-    const today = dayOf();
-    const { record } = settings;
-    const done = record.daily.day === today;
-    const run = dailyRun(record, today);
-    on.expect('last', DAILY_RIVALS + 1);
-    open('daily', `
-      <p class="stamp-label">Daily ticket · ${today}</p>
-      <h2 id="dlg-title">${done ? `You came ${PLACE[record.daily.place]} today` : 'One gun a day'}</h2>
-      <p>${done ? 'There is a new one tomorrow. You can sit down again for practice; only your first game of the day counts.'
-    : `Last Ticket against ${DAILY_RIVALS} AI passengers. The first load, the shop and your rivals are the same for everyone today, and your first game is the one that counts.`}</p>
-      ${record.daily.days ? `<p class="small">${run > 1 ? `${run} days in a row. ` : ''}Played on ${record.daily.days} ${record.daily.days === 1 ? 'day' : 'days'}, won ${record.daily.wins}.</p>` : ''}
-      <div class="stack">
-        <button type="button" class="primary ${done ? 'iron' : ''}" data-cmd="dailygo" ${done ? '' : 'data-focus'}>${done ? 'Play again for practice' : 'Take your seat'}</button>
-        ${done ? '<button type="button" data-cmd="dailyshare" data-focus>Share today’s result</button>' : ''}
-        ${byHand}
-        <button type="button" data-cmd="quit">Back</button>
-      </div>`, { onClose: () => on.quit() });
   }
 
   function recordPage() {
@@ -300,10 +278,10 @@ export function createScreens(root, { settings, items, on, hud }) {
     const mine = seat === (host ?? 'p1');
     const hosting = last && mine;
     const again = dialog?.name === 'waiting';
-    const active = again ? document.activeElement?.dataset : null;
+    const active = again && document.activeElement?.closest('[data-wait]') ? document.activeElement : null;
     const away = players.find((p) => !p.connected);
-    const held = active?.cmd ? `[data-cmd="${active.cmd}"]` : active?.by ? `[data-step="${document.activeElement.parentElement.dataset.step}"] [data-by="${active.by}"]` : undefined;
-    open('waiting', `
+    const held = active?.dataset.cmd ? `[data-cmd="${active.dataset.cmd}"]` : active?.dataset.by ? `[data-step="${active.parentElement.dataset.step}"] [data-by="${active.dataset.by}"]` : null;
+    const top = `
       <p class="stamp-label">${MODE_TITLE[mode]}</p>
       <h2 id="dlg-title">Your compartment</h2>
       <p class="code" aria-label="Room code ${[...code].join(' ')}">${[...code].map((c) => `<span aria-hidden="true">${esc(c)}</span>`).join('')}</p>
@@ -316,10 +294,18 @@ export function createScreens(root, { settings, items, on, hud }) {
       ${hosting ? stepper('ai', 'AI passengers', ai, 0, max - humans) : ''}
       ${!last || listed || !lives ? '' : hosting ? stepper('lives', 'Lives each', lives, 1, MAX_LIVES) : `<p class="small">${lives} ${lives === 1 ? 'life' : 'lives'} each. The host can change it.</p>`}
       ${last ? `<p class="small">${ai ? 'If someone leaves, an AI passenger takes their seat.' : 'No AI at this table. Anyone who leaves is out.'}</p>` : ''}
-      ${hosting && humans >= 2 ? `<button type="button" class="primary" data-cmd="begin">Start with ${people(humans)}${ai ? ` and ${bots(ai)}` : ''}</button>` : ''}
+      ${hosting && humans >= 2 ? `<button type="button" class="primary" data-cmd="begin">Start with ${people(humans)}${ai ? ` and ${bots(ai)}` : ''}</button>` : ''}`;
+    const end = `
       <p><span data-departs></span><span data-busy aria-live="polite">${!last && away && humans === max ? `${esc(away.name)} stepped away. The game starts when they are back.` : !last ? `Waiting for your ${mode === 'duel' ? 'rival' : 'partner'} to join…`
     : humans < 2 ? 'Waiting for at least one more passenger…' : hosting ? 'Start now, or wait for more. With eight players it starts by itself.' : departAt ? 'The host can start it sooner.' : 'Waiting for the host to start…'}</span></p>
-      <button type="button" data-cmd="quit">Leave the room</button>`, { onClose: () => on.quit(), focus: held });
+      <button type="button" data-cmd="quit">Leave the room</button>`;
+    if (!again) open('waiting', '<div data-wait="top"></div><div data-chat hidden></div><div data-wait="end"></div>', { onClose: () => on.quit() });
+    // only what changes is drawn again: somebody may be writing in the chat between the two
+    sheet.querySelector('[data-wait="top"]').innerHTML = top;
+    sheet.querySelector('[data-wait="end"]').innerHTML = end;
+    sheet.querySelector('[data-chat]').hidden = !settings.chat || humans < 2;
+    if (!again || active) ((held && sheet.querySelector(held)) ?? sheet.querySelector('[data-focus]')).focus({ preventScroll: true });
+    on.changed();
     step('ai', on.fill);
     step('lives', on.lives);
     const button = (cmd) => sheet.querySelector(`[data-cmd="${cmd}"]`);
@@ -338,7 +324,7 @@ export function createScreens(root, { settings, items, on, hud }) {
         <li><p>Or <b>shoot yourself</b>, and keep the gun whatever happens. A blank pays a coin and makes your next hit take 1 more life. A live shell costs you 1 life.</p></li>
         <li><p>Spend coins in the <b>shop</b>, and use your items <b>before</b> you shoot. Last one alive wins.</p></li>
       </ol>
-      <p class="advice">More live shells than blanks? Shoot someone else. More blanks? Shoot yourself.</p>
+      <p class="advice">More live shells than blanks? Shoot someone else. More blanks? Shoot yourself, until your next hit takes 3. Then stop, and shoot someone else.</p>
       <ul class="items" aria-label="Items">${list}</ul>
       <details><summary>The finer points</summary><ul>
         <li><b>Nerve:</b> each blank you fire at yourself adds 1 life to your next hit on someone else, up to 3 in all. It waits for you until that hit lands, or a Whistle breaks it. A shot at yourself never takes more than 1 life, unless there is a coal on it.</li>
@@ -348,9 +334,9 @@ export function createScreens(root, { settings, items, on, hud }) {
         <li><b>Co-op:</b> you can hand items to your partner, and you can shoot them. Don’t.</li>
         <li><b>Duel:</b> best of three. Whoever goes second starts behind a Brass Badge.</li>
         <li><b>Last Ticket:</b> two to eight players, one round. 4 lives each, or 3 with five or more; the host of a private room can change that. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
-        <li><b>Online:</b> you have 45 seconds for each move, then the gun goes on without you. Three turns missed in a row cost you your seat, except in co-op.</li>
-        <li><b>Daily ticket:</b> one Last Ticket game a day against three AI passengers, dealt the same for everyone.</li>
-        <li><b>Keys:</b> S yourself, the key on their plate for anyone else, 1–4 buy, Q W E R use, Z X C V emotes, H this page, Esc menu.</li>
+        <li><b>Online:</b> you have 45 seconds for each move, and two minutes for the whole turn; then the gun goes on without you. Three turns missed in a row cost you your seat, except in co-op.</li>
+        <li><b>Chat:</b> online you can write to your table, before, during and after the game. You can mute anyone, or turn chat off in Settings.</li>
+        <li><b>Keys:</b> S yourself, the key on their plate for anyone else, 1–4 buy, Q W E R use, Z X C V emotes, T chat, H this page, Esc menu.</li>
       </ul></details>
       <button type="button" class="primary" data-cmd="close" data-focus>Close</button>`, { onClose: back || hide });
   }
@@ -367,6 +353,7 @@ export function createScreens(root, { settings, items, on, hud }) {
       ${check('blood', 'Show blood', settings.blood)}
       ${check('captions', 'Conductor’s announcements', settings.captions)}
       ${check('confirm3d', 'Ask twice when I pick a person in the scene', settings.confirm3d)}
+      ${check('chat', 'Chat with other players', settings.chat)}
       ${check('assist', 'Show the odds of the next shell', settings.assist)}
       <button type="button" class="primary" data-cmd="close" data-focus>Done</button>`, { onClose: back || hide, focus: 'input' });
     sheet.querySelector('select').value = settings.quality;
@@ -468,7 +455,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     }
   }
 
-  function ending({ heading, body, tale, quote, standings, cmd, go, share, stamps = [] }) {
+  function ending({ heading, body, tale, quote, standings, cmd, go, stamps = [] }) {
     open('ending', `
       ${tale ? `<p class="stamp-label">${esc(tale.label)}</p>` : ''}
       <h2 id="dlg-title">${esc(heading)}</h2>
@@ -480,9 +467,9 @@ export function createScreens(root, { settings, items, on, hud }) {
       <p class="small" data-rematch role="status"></p>
       <div class="stack">
         ${cmd ? `<button type="button" class="primary" data-cmd="${cmd}" data-focus>${esc(go)}</button>` : ''}
-        ${share ? `<button type="button" class="primary" data-cmd="dailyshare" data-focus>Share your result</button>${byHand}` : ''}
-        <button type="button" data-cmd="quit" ${cmd || share ? '' : 'data-focus'}>Back to the title</button>
-      </div>`);
+        <button type="button" data-cmd="quit" ${cmd ? '' : 'data-focus'}>Back to the title</button>
+      </div>
+      ${on.online() && settings.chat ? '<div data-chat></div>' : ''}`);
   }
 
   /** Online rematch: who has asked so far, or why it can no longer happen. */
@@ -509,10 +496,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     else if (cmd === 'settings') settingsPanel(back);
     else if (cmd === 'themes') themes(back);
     else if (cmd === 'story') archive();
-    else if (cmd === 'daily') daily();
     else if (cmd === 'record') recordPage();
-    else if (cmd === 'dailygo') { hide(); on.daily(); }
-    else if (cmd === 'dailyshare') pass(b, dailyText(settings.record, `${location.origin}${location.pathname}`));
     else if (cmd === 'close') dismiss();
     else if (cmd === 'solo') { hide(); on.solo(); }
     else if (cmd === 'coop' || cmd === 'duel') lobby(cmd);
@@ -536,7 +520,7 @@ export function createScreens(root, { settings, items, on, hud }) {
   });
   veil.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Tab') return;
-    const list = [...sheet.querySelectorAll('button, input, select, textarea, summary, [tabindex="0"]')].filter((x) => !x.hidden);
+    const list = [...sheet.querySelectorAll('button, input, select, textarea, summary, [tabindex="0"]')].filter((x) => x.checkVisibility?.() ?? !x.hidden);
     if (!list.length) return;
     const i = list.indexOf(document.activeElement);
     const next = ev.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i === list.length - 1 ? 0 : i + 1);

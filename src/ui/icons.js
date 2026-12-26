@@ -13,6 +13,7 @@ export const ICON = {
   aim: svg('<circle cx="12" cy="12" r="6.5"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'),
   coin: '<svg class="coin" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><circle class="hole" cx="8" cy="8" r="3"/></svg>',
   heart: '<svg class="heart" viewBox="0 0 16 15" aria-hidden="true" focusable="false"><path d="M8 14 1.9 7.9a3.9 3.9 0 0 1 0-5.6 3.9 3.9 0 0 1 5.5 0L8 2.9l.6-.6a3.9 3.9 0 0 1 5.5 0 3.9 3.9 0 0 1 0 5.6Z"/></svg>',
+  chat: svg('<path d="M4 5h16v11H11l-4.5 4v-4H4Z"/><path d="M8 9h8M8 12.2h5"/>'),
   menu: svg('<path d="M4 6.5h16M4 12h16M4 17.5h16"/>'),
   help: svg('<path d="M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.2-1.5 2.3M12 18.3v.4"/>'),
 };

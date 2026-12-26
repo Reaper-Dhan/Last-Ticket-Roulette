@@ -3,19 +3,20 @@ import { PROLOGUE, CHAPTERS, CHOICES, EPILOGUES, DEFEATS, DUEL_END, LAST_END } f
 import { createUI, EMOTES } from './ui/index.js';
 import { load, save, prefersReducedMotion } from './ui/store.js';
 import { itemTable } from './ui/items.js';
-import { DAILY_RIVALS, dailyDone, dailySeed, dayOf, result, stamp, watch } from './ui/record.js';
+import { result, stamp, watch } from './ui/record.js';
 import { createLocalSession, createNetSession, hasSavedSeat } from './ui/session.js';
+import * as engine from './engine.js';
+import * as ai from './ai.js';
+import * as netModule from './net.js';
 
-// glob keeps a missing or broken module from taking the whole page down
-const modules = import.meta.glob(['./engine.js', './ai.js', './net.js', './scene/index.js', './audio/index.js']);
-const tryImport = async (path) => {
-  try {
-    return await modules[path]?.();
-  } catch (err) {
-    console.warn(`Could not load ${path}`, err);
-    return undefined;
-  }
-};
+// The big parts come by themselves, so that the menu does not wait for them. One that is missing or broken
+// does not take the page down.
+const optional = (path, module) => module.catch((err) => {
+  console.warn(`Could not load ${path}`, err);
+  return undefined;
+});
+const sceneComing = optional('the scene', import('./scene/index.js'));
+const audioComing = optional('the sound', import('./audio/index.js'));
 
 const params = new URLSearchParams(location.search);
 const fast = params.has('fast');
@@ -48,14 +49,9 @@ function hasWebGL() {
   }
 }
 
-const FALLBACK_ROUNDS = [{ name: 'Departure' }, { name: 'Tunnel' }, { name: 'Terminus' }];
-
 async function boot() {
   const root = document.getElementById('ui');
   let canvas = document.getElementById('stage');
-  const [engine, ai, netModule, sceneModule, audioModule] = await Promise.all(
-    ['./engine.js', './ai.js', './net.js', './scene/index.js', './audio/index.js'].map(tryImport),
-  );
 
   let session = null;
   let scene = null;
@@ -71,7 +67,6 @@ async function boot() {
   let sceneSeats = null;
   let gone = ''; // why the room closed after the last shot
   let earned = []; // stamps to announce at the next ending
-  let daily = null; // the day of the daily ticket being played
   let onShot = null; // waiting for the trigger to be pulled
 
   const sfx = (name, opts) => attempt(() => audio?.play(name, opts));
@@ -115,8 +110,8 @@ async function boot() {
   }
 
   const ui = createUI(root, {
-    items: itemTable(engine?.ITEMS),
-    rounds: engine?.ROUNDS ?? FALLBACK_ROUNDS,
+    items: itemTable(engine.ITEMS),
+    rounds: engine.ROUNDS,
     settings,
     speed,
     on: {
@@ -128,13 +123,18 @@ async function boot() {
       mode: () => session?.mode,
       expect,
       lastSolo: startLast,
-      daily: startDaily,
       skip: () => session?.skip?.(),
       kick: (seat) => session?.kick?.(seat),
       begin: () => session?.begin?.(),
       rematch: () => advance('rematch'),
       action: (action) => perform(action),
       emote: (id) => sendEmote(id),
+      chat(text) {
+        if (!session?.online || !session.connected || gone) return false;
+        session.chat(text);
+        return true;
+      },
+      another() { quit(); screens.lobby('last'); },
       solo: startSolo,
       again: startSolo,
       browse,
@@ -163,6 +163,7 @@ async function boot() {
         if (key === 'look') applyTheme();
         if (key === 'quality' || key === 'look') rebuildScene();
         if (key === 'assist') ui.render();
+        if (key === 'chat') ui.chatSetting();
       },
     },
   });
@@ -177,27 +178,35 @@ async function boot() {
   }
   /** A table for `n` may be next: fetch the people who would sit at it. */
   function expect(mode, n) {
-    attempt(() => scene?.expect?.(mode, ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].slice(0, n)));
+    expected = [mode, ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].slice(0, n)];
+    attempt(() => scene?.expect(...expected));
   }
+  let expected = null;
 
   const failed = (heading, body) => {
     ui.show(false);
     screens.message(heading, body);
   };
-  if (!engine) return failed('The train is not running', 'The game rules failed to load. Reload the page to try again.');
   const noWebGL = () => failed(
     'The dining car is dark',
     'This game needs WebGL 2 to draw its 3D table. Turn on hardware acceleration or try a current version of Firefox, Chrome, Edge or Safari.',
   );
   if (!hasWebGL()) return noWebGL();
 
-  audio = attempt(() => audioModule?.createAudio()) ?? null;
   applyTheme();
+  audioComing.then((audioModule) => {
+    audio = attempt(() => audioModule?.createAudio()) ?? null;
+    attempt(() => audio?.setWeather(themeOf(theme).weather));
+    if (!unlocked) return;
+    unlocked = false; // the first touch came before there was anything to hear
+    gesture();
+  });
 
   // ---------- scene ----------
   const look = () => `${settings.quality} ${theme}`;
   let built = null; // the look the present scene was built with
   async function buildScene(from = null) {
+    const sceneModule = await sceneComing;
     if (!sceneModule) throw new Error('scene module unavailable');
     const wanted = look(); // the choice may change again while this one is being built
     scene = await sceneModule.createScene(canvas, {
@@ -237,12 +246,15 @@ async function boot() {
           const old = scene;
           scene = null;
           if (old && built.split(' ')[0] === settings.quality) { await buildScene(old); continue; }
-          attempt(() => old?.dispose());
-          const fresh = canvas.cloneNode(false);
-          canvas.replaceWith(fresh);
-          canvas = fresh;
+          if (built !== null) {
+            attempt(() => old?.dispose());
+            const fresh = canvas.cloneNode(false);
+            canvas.replaceWith(fresh);
+            canvas = fresh;
+          }
           await buildScene();
         }
+        if (expected && !session) attempt(() => scene.expect(...expected));
         if (sceneSeats) attempt(() => scene.setSeats(sceneSeats));
         if (session && ui.view) attempt(() => scene.sync(ui.view));
         setMode(sceneMode);
@@ -256,12 +268,7 @@ async function boot() {
     })();
     return building;
   }
-  try {
-    await buildScene();
-  } catch (err) {
-    console.warn(err);
-    return noWebGL();
-  }
+  rebuildScene(); // the menu is up meanwhile, and whoever is quick waits at the table
 
   // ---------- turn loop ----------
   const canAct = () => !!session && !running && !screens.name && !(session.online && (!session.connected || session.pending))
@@ -313,8 +320,12 @@ async function boot() {
       while (queue.length) {
         await gate();
         if (queue[0]?.events.some((e) => e.type === 'roundStart' && (e.round === 0 || queue[0].fresh))) { nextTheme(); themePlayed = true; }
-        await building; // nothing is played to a scene that is about to go
-        if (mine !== epoch) return;
+        if (building) { // nothing is played to a scene that is about to go
+          if (!scene) ui.net('Setting the table…');
+          await building;
+          if (mine !== epoch) return;
+          ui.net('');
+        }
         const batch = queue.shift();
         await playBatch(batch, mine);
         if (mine !== epoch) return;
@@ -377,18 +388,12 @@ async function boot() {
     const won = view.winnerSeat === seat;
     endGuide();
     earned.push(...result(settings.record, { mode: 'last', won, lives: view.lives[seat], maxLives: view.maxLives[seat], seats: view.seats.length }));
-    let counted = false;
     const standings = ui.standings(view.winnerSeat);
-    if (daily) {
-      const today = dailyDone(settings.record, daily, { place: standings.indexOf('You') + 1, lives: view.lives[seat] });
-      counted = today.counted;
-      earned.push(...today.got);
-    }
     save(settings);
     attempt(() => scene?.setInteractive(false));
     setMode(won ? 'win' : 'lose');
     const { title: heading, ...tale } = won ? LAST_END.won : LAST_END.lost;
-    end({ heading, tale, standings, ...(counted ? { share: true } : daily ? { cmd: 'dailygo', go: 'Practise again' } : { cmd: 'rematch', go: 'Rematch' }) });
+    end({ heading, tale, standings, cmd: 'rematch', go: 'Rematch' });
   }
 
   /** The ending screen, with the stamps earned on the way, and why there is no rematch if the room is gone. */
@@ -404,7 +409,7 @@ async function boot() {
     const won = winner === team;
     const final = view.phase === 'won' || view.phase === 'over';
     const duel = session.mode === 'duel';
-    const section = (engine.ROUNDS ?? FALLBACK_ROUNDS)[view.round]?.name ?? '';
+    const section = engine.ROUNDS[view.round]?.name ?? '';
     if (!duel) settings.best = Math.max(settings.best, won ? view.round + 1 : view.round);
     if (session.mode === 'solo') settings.run = won ? (final ? 0 : view.round + 1) : view.round; // where the story goes on
     if (final || view.phase === 'lost') {
@@ -504,11 +509,11 @@ async function boot() {
     resume.splice(0).forEach((r) => r());
     ui.sync(null, null);
     ui.clearFeed();
+    ui.chat.clear();
     ui.net('');
     ui.clock(0);
     gone = '';
     earned = [];
-    daily = null;
   }
 
   function seatTable() {
@@ -522,7 +527,7 @@ async function boot() {
   }
 
   function startSolo() {
-    const { name } = (engine.ROUNDS ?? FALLBACK_ROUNDS)[settings.run] ?? {};
+    const { name } = engine.ROUNDS[settings.run] ?? {};
     if (settings.run > 0 && name) return screens.resume(name, settings.run + 1, (go) => boardLocal('solo', { round: go ? settings.run : 0 }));
     if (settings.prologue) return boardLocal('solo');
     screens.story(PROLOGUE, () => {
@@ -532,11 +537,6 @@ async function boot() {
     }, { last: 'Sit down' });
   }
   function startLast() { boardLocal('last'); }
-  function startDaily() {
-    const day = dayOf();
-    boardLocal('last', { rivals: DAILY_RIVALS, seed: dailySeed(day), fixed: true });
-    daily = day;
-  }
 
   function boardLocal(mode, more = {}) {
     abandon();
@@ -586,6 +586,7 @@ async function boot() {
           if (session !== created) return;
           everJoined = true;
           for (const p of info.players) ui.peer(p.seat, p.connected);
+          ui.chat.people(info.players.filter((p) => !p.bot), info.seat);
           if (seated) {
             // a seat can change hands mid-game: an AI passenger sits in
             const bots = created.bots ?? [];
@@ -623,8 +624,11 @@ async function boot() {
         },
         emote(seat, id) {
           const text = EMOTES.find((e) => e[0] === id)?.[1];
-          if (text && seated) ui.notice(`${seat === created.seat ? 'You' : created.names[seat] ?? 'They'}: “${text}”`);
+          if (text) ui.chat.add({ seat, name: created.names[seat] ?? 'Somebody', text, emote: true });
         },
+        chat(line) { if (session === created) ui.chat.add(line); },
+        chats(lines) { if (session === created) ui.chat.load(lines); },
+        skip(n, of) { if (session === created) ui.skipAsked(n, of); },
         error(message) {
           if (seated && screens.name === 'ending') screens.rematchState(message, true);
           else if (seated) refuse(message);
@@ -741,7 +745,8 @@ async function boot() {
     const target = ui.keyTarget(key);
     const slot = ['1', '2', '3', '4'].indexOf(key);
     const index = ['q', 'w', 'e', 'r'].indexOf(key);
-    if (emote) sendEmote(emote[0]);
+    if (key === 't' && session.online) ui.talk(true);
+    else if (emote) sendEmote(emote[0]);
     else if (target) ui.aim(target, 'key');
     else if (slot >= 0) ui.buy(slot);
     else if (index >= 0) ui.useItem(index);

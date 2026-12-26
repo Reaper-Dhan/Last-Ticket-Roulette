@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyRecord, recordOf, dayOf, dailyDone, dailyRun, dailySeed, dailyText, result, watch, STAMPS } from '../src/ui/record.js';
+import { emptyRecord, recordOf, result, watch, STAMPS } from '../src/ui/record.js';
 import { createLocalSession } from '../src/ui/session.js';
 import * as engine from '../src/engine.js';
 import * as ai from '../src/ai.js';
@@ -31,45 +31,10 @@ test('only your own shots are counted', () => {
   assert.deepEqual([r.blanks, r.taken], [1, 3]);
 });
 
-test('the daily ticket counts once a day, and days in a row across a month and a missed day', () => {
-  const r = emptyRecord();
-  assert.equal(dayOf(new Date(2026, 1, 3, 23, 59)), '2026-02-03');
-  assert.equal(dailyDone(r, '2026-02-28', { place: 1, lives: 2 }).counted, true);
-  assert.equal(dailyDone(r, '2026-02-28', { place: 4, lives: 0 }).counted, false);
-  assert.equal(r.daily.place, 1);
-  dailyDone(r, '2026-03-01', { place: 2, lives: 0 });
-  assert.equal(r.daily.run, 2);
-  assert.equal(dailyRun(r, '2026-03-02'), 2);
-  assert.equal(dailyRun(r, '2026-03-03'), 0);
-  assert.match(dailyText(r, 'https://x/'), /2026-03-01\n2nd of 4 · 2 days in a row\nhttps:\/\/x\/$/);
-  dailyDone(r, '2026-03-04', { place: 1, lives: 1 });
-  assert.equal(r.daily.run, 1);
-  for (let d = 5; d < 10; d++) dailyDone(r, `2026-03-0${d}`, { place: 3, lives: 0 });
-  assert.deepEqual(dailyDone(r, '2026-03-10', { place: 3, lives: 0 }).got, ['season']);
-  assert.deepEqual([r.daily.days, r.daily.wins, r.daily.bestRun], [9, 2, 7]);
-});
-
 test('a record saved by an older version is filled in', () => {
   assert.deepEqual(recordOf(undefined), emptyRecord());
-  assert.equal(recordOf({ streak: 2, daily: { run: 3 } }).daily.bestRun, 0);
-});
-
-async function playDaily(day, moves) {
-  const log = [];
-  const s = createLocalSession({ engine, ai, mode: 'last', rivals: 3, seed: dailySeed(day), fixed: true, speed: 0, emit: (b) => log.push(...b.events) });
-  s.start();
-  for (let n = 0; n < 400 && s.view.phase === 'play'; n++) {
-    if (s.aiTurn()) await s.drive(async () => {});
-    else if (s.view.lives.p1 > 0) s.act({ type: 'shoot', target: moves(s.view) });
-  }
-  return log;
-}
-const firstRival = (v) => ['p2', 'p3', 'p4'].find((x) => v.lives[x] > 0);
-
-test('the same day and the same choices give the same game; another day another', async () => {
-  const [a, b, c] = await Promise.all([playDaily('2026-12-26', firstRival), playDaily('2026-12-26', firstRival), playDaily('2026-12-27', firstRival)]);
-  assert.deepEqual(a, b);
-  assert.notDeepEqual(a, c);
+  const old = recordOf({ streak: 2, stamps: ['first', 'season'], daily: { run: 3 } });
+  assert.deepEqual(old, { ...emptyRecord(), streak: 2, stamps: ['first'] }, 'and what is gone from the game is forgotten');
 });
 
 test('a lost seat at a table of AI passengers can skip to the end', () => {

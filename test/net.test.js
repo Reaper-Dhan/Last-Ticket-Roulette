@@ -11,7 +11,7 @@ import * as engine from '../src/engine.js';
 import { chooseAction } from '../src/ai.js';
 import { connect } from '../src/net.js';
 import { startServer } from '../server/index.js';
-import { sanitiseName } from '../server/protocol.js';
+import { MAX_CHAT, sanitiseChat, sanitiseName } from '../server/protocol.js';
 
 function lcg(seed) {
   let a = seed >>> 0 || 1;
@@ -72,7 +72,7 @@ function client(t, url, { storage = memory(), bytes = [] } = {}) {
   const net = connect({ url, WebSocket: Recording, storage, backoffMs: 10, maxBackoffMs: 50 });
   t.after(() => net.close());
   const log = [];
-  for (const type of ['rooms', 'room', 'start', 'events', 'error', 'peer', 'emote', 'rematch', 'closed', 'pong']) net.on(type, (m) => log.push(m));
+  for (const type of ['rooms', 'room', 'start', 'events', 'error', 'peer', 'emote', 'chat', 'chats', 'skip', 'rematch', 'closed', 'pong']) net.on(type, (m) => log.push(m));
   return { net, log, bytes, storage, sockets };
 }
 
@@ -997,4 +997,131 @@ test('co-op can be played again once it is won', async (t) => {
 test('rude names become plain passengers; ordinary ones that look alike do not', () => {
   for (const name of ['fuck', 'F.u.c.k you', 'fuuuck', 'sh1t', 'Ｆｕｃｋ', 'n1gg3r', 'big b!tch', 'Nazi']) assert.equal(sanitiseName(name), 'Passenger', name);
   for (const name of ['Scunthorpe', 'Nigel', 'Nigeria', 'Dick', 'Randi', 'Lund', 'Hancock', 'Grape', 'Cassandra', 'Raj 007', 'Shitij', 'விக்ரம்', 'Zoë']) assert.equal(sanitiseName(name), name);
+});
+
+test('a seat in a public room is held only briefly; one in a private room, and the last one there, for long', async (t) => {
+  const app = await server(t, { timing: { strangerMs: 60, listMs: 5 } });
+  for (const open of [true, false]) {
+    const a = client(t, app.url);
+    a.net.create('last', 'Ada', open);
+    const { code } = await expect(a, 'room');
+    const ghosts = [];
+    for (let i = 0; i < 6; i++) {
+      const g = client(t, app.url);
+      g.net.join(code, `Ghost ${i}`);
+      await expect(g, 'room');
+      ghosts.push(g);
+    }
+    for (const g of ghosts) g.net.close(); // gone without a word
+    await expect(a, 'peer', (m) => m.connected === false);
+    await pause(200);
+    assert.equal(a.net.state.players.length, open ? 1 : 7);
+    if (open) {
+      const b = client(t, app.url);
+      b.net.join(code, 'Bo');
+      assert.equal((await expect(b, 'room')).players.length, 2, 'the seats can be taken again');
+      b.net.leave();
+      a.net.close(); // now nobody is there: nobody is held up
+      await pause(200);
+      assert.ok(app.roomCount > 0, 'the room waits for its only passenger');
+      const back = client(t, app.url, { storage: a.storage });
+      assert.equal((await expect(back, 'room')).code, code);
+    }
+  }
+});
+
+test('ghosts of an empty public room lose their seats once somebody is there again', async (t) => {
+  const app = await server(t, { timing: { strangerMs: 60 } });
+  const a = client(t, app.url);
+  a.net.create('last', 'Ada', true);
+  const { code } = await expect(a, 'room');
+  a.net.close();
+  await pause(150);
+  const b = client(t, app.url);
+  b.net.join(code, 'Bo');
+  await expect(b, 'room');
+  await expect(b, 'room', (m) => m.players.length === 1 && m.host === 'p2');
+});
+
+test('buying time move by move does not stretch a turn beyond its limit, nor save the seat', async (t) => {
+  const rules = watched(73);
+  const app = await server(t, { engine: rules, timing: { turnMs: 100, wholeTurnMs: 260 } });
+  const { all } = await table(t, app.url, 2, { ai: 0 });
+  const { view } = await expect(all[0], 'events');
+  const slow = all.find((c) => c.net.state.seat === view.turn);
+  const other = all.find((c) => c !== slow);
+  const { state } = rules.truth.game;
+  const stock = setInterval(() => { state.rack.fill('fork'); state.fare[view.turn] = 9; state.bag[view.turn].length = 0; }, 5);
+  t.after(() => clearInterval(stock));
+  const stall = setInterval(() => { if (state.turn === view.turn && state.phase === 'play') slow.net.act({ type: 'buy', slot: 0 }); }, 60);
+  t.after(() => clearInterval(stall));
+  other.net.on('events', (m) => { if (m.view.phase === 'play' && m.view.turn === other.net.state.seat) { state.lives[view.turn] = 9; other.net.act({ type: 'shoot', target: view.turn }); } });
+  const started = Date.now();
+  await expect(other, 'events', (m) => m.events.some((e) => e.type === 'pass'));
+  const took = Date.now() - started;
+  assert.ok(took > 150 && took < 800, `the turn lasted ${took} ms`);
+  assert.match((await expect(slow, 'closed')).reason, /three turns/);
+});
+
+test('chat reaches the whole room and nobody else, in its place, clean and at a bearable rate', async (t) => {
+  const app = await server(t);
+  const { a, b, code } = await pair(t, app.url, 'coop');
+  const other = await pair(t, app.url, 'coop');
+  const outside = client(t, app.url);
+  outside.net.chat('let me in');
+  a.net.chat('  hello \n <b>there</b> \u202e');
+  for (const c of [a, b]) {
+    const m = await expect(c, 'chat');
+    assert.deepEqual({ ...m, id: 1 }, { t: 'chat', id: 1, seat: 'p1', name: 'Ada', text: 'hello <b>there</b>' });
+  }
+  b.net.chat('   ');
+  b.net.chat('oh shit');
+  assert.equal((await expect(a, 'chat')).text, 'oh ****');
+  for (let i = 0; i < 12; i++) b.net.chat(`spam ${i}`);
+  await expect(b, 'error', (m) => /too fast/.test(m.message));
+  await pause(50);
+  assert.ok(a.log.filter((m) => m.t === 'chat').length <= 7);
+  assert.equal(other.a.log.concat(other.b.log, outside.log).filter((m) => m.t === 'chat').length, 0);
+  // whoever comes back reads what was said
+  const { storage } = b;
+  b.net.close();
+  const back = client(t, app.url, { storage });
+  const { list } = await expect(back, 'chats');
+  assert.deepEqual(list.slice(0, 2).map((m) => [m.seat, m.name, m.text]), [['p1', 'Ada', 'hello <b>there</b>'], ['p2', 'Bo', 'oh ****']]);
+  assert.equal((await expect(back, 'room')).code, code);
+});
+
+test('chat is tidied word by word, and links are kept from strangers', () => {
+  for (const [text, clean, open] of [
+    ['a bit chilly, a bit cheap', 'a bit chilly, a bit cheap'], ['class, grape, Dick', 'class, grape, Dick'], ['I a m b o b', 'I a m b o b'],
+    ['f u c k off', '******* off'], ['sh!t!', '*****'], ['see https://a.b/c and discord.gg/x', 'see [link] and [link]', true],
+    ['see https://a.b/c', 'see https://a.b/c'], ['ok.in we go', 'ok.in we go', true], ['नमस्ते', 'नमस्ते', true], ['\u0000\u202e', ''],
+  ]) assert.equal(sanitiseChat(text, open), clean);
+  assert.equal(sanitiseChat('x'.repeat(900)).length, MAX_CHAT);
+  assert.ok(sanitiseChat(`Z${'\u0301'.repeat(100)}`).length < 8);
+  const slow = performance.now();
+  for (const c of ['a.', 'a ', 'a-', 'f', '1', '\u0301', 'www.']) sanitiseChat(c.repeat(640), true);
+  assert.ok(performance.now() - slow < 200, 'nothing a player types takes long to read');
+});
+
+test('those who are out can skip to the end once only AI passengers are left, if all of them ask', async (t) => {
+  const rules = watched(74);
+  const app = await server(t, { engine: rules, timing: { pace: 1 } });
+  const { all } = await table(t, app.url, 2, { ai: 3 });
+  await expect(all[0], 'events');
+  const { state } = rules.truth.game;
+  const [a, b] = all;
+  state.lives[a.net.state.seat] = 0;
+  a.net.skip();
+  await pause(60);
+  assert.equal(a.log.filter((m) => m.t === 'skip').length, 0, 'a player is still in');
+  state.lives[b.net.state.seat] = 0;
+  if ([a, b].some((c) => c.net.state.seat === state.turn)) state.turn = state.seats.find((s) => state.lives[s] > 0);
+  a.net.skip();
+  assert.deepEqual((({ asked, of }) => ({ asked, of }))(await expect(b, 'skip')), { asked: [a.net.state.seat], of: 2 });
+  assert.equal(state.phase, 'play');
+  b.net.skip();
+  const end = await expect(a, 'events', (m) => m.quick);
+  assert.equal(end.view.phase, 'over');
+  assert.ok(end.view.winnerSeat);
 });

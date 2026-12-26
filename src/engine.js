@@ -83,7 +83,7 @@ function hashSeed(seed) {
 }
 
 /** Random numbers from 0 to 1 that are the same for the same seed (a number or any text). */
-export const randomFrom = (seed) => mulberry32(hashSeed(seed));
+const randomFrom = (seed) => mulberry32(hashSeed(seed));
 
 // `rng` (returns 0..1) replaces the seeded generator; the server passes a cryptographic one.
 // `seats`: who is at the table, for Last Ticket (four unless told). `lives`: how many each gets there.

@@ -6,9 +6,8 @@ import { PASSENGERS } from './story.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const copy = (x) => JSON.parse(JSON.stringify(x));
 
-/** Engine in the browser: you are p1, every other seat plays itself. With `fixed`, the seed decides their choices too. */
-export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, round = 0, seed, fixed = false, speed = 1, emit }) {
-  const rng = fixed ? engine.randomFrom(`${seed}, the rivals`) : Math.random;
+/** Engine in the browser: you are p1, every other seat plays itself. */
+export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, round = 0, seed, speed = 1, emit }) {
   const names = mode === 'last' ? { ...PASSENGERS, p1: 'You' } : { p1: 'You', con: 'the Conductor' };
   const seats = mode === 'last' ? Object.keys(PASSENGERS).slice(0, rivals + 1) : undefined; // you and the AI passengers
   const game = engine.createGame({ mode, seed, round, names, seats });
@@ -27,7 +26,7 @@ export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, roun
     try {
       const table = ai?.ROUND_SKILL?.[mode];
       const skill = table?.[game.state.round] ?? table?.[0];
-      return game.act(who, ai.chooseAction(game.view(who), legal, { seat: who, skill, rng }));
+      return game.act(who, ai.chooseAction(game.view(who), legal, { seat: who, skill, rng: Math.random }));
     } catch (err) {
       console.warn(err); // any plain shot, so the table never freezes
       return game.act(who, legal.find((a) => a.type === 'shoot' && a.target !== who) ?? legal[0]);
@@ -82,6 +81,7 @@ const UNREACHABLE_MS = 8000;
 
 /**
  * Online play. `hooks`: rooms(mode, list) room(info) peer(seat, connected) emote(seat, id) error(text)
+ * chat(line) chats(lines) skip(asked, of)
  * closed(reason) status(status) unreachable().
  */
 export function createNetSession({ net: netModule, emit, hooks, url }) {
@@ -118,6 +118,8 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     next() { net.next(); },
     retry() { net.retry(); },
     emote(id) { net.emote(id); },
+    chat(text) { net.chat(text); },
+    skip() { net.skip(); },
     begin() { net.begin(); },
     rematch() { net.rematch(); },
     /** Stop listening and close the socket, keeping the seat for a reload. */
@@ -151,7 +153,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     session.view = m.view;
     session.pending = false;
     session.clockAt = m.clock ? Date.now() + m.clock : 0; // when the present turn runs out
-    emit({ events: m.events, view: m.view, legal: m.legal });
+    emit({ events: m.events, view: m.view, legal: m.legal, quick: m.quick });
   });
   on('peer', (m) => {
     session.players = session.players.map((p) => (p.seat === m.seat ? { ...p, connected: m.connected } : p));
@@ -159,6 +161,9 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
   });
   on('rematch', (m) => hooks.rematch(m.ready ?? []));
   on('emote', (m) => hooks.emote(m.seat, m.id));
+  on('chat', (m) => hooks.chat(m));
+  on('chats', (m) => hooks.chats(m.list ?? []));
+  on('skip', (m) => hooks.skip(m.asked.length, m.of));
   on('error', (m) => {
     session.pending = false;
     hooks.error(m.message);

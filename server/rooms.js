@@ -1,7 +1,7 @@
 // Rooms, seats and the authoritative game. Each seat only ever receives its own view and events.
 import { Buffer } from 'node:buffer';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { CODE_ALPHABET } from './protocol.js';
+import { CODE_ALPHABET, bucket, sanitiseChat } from './protocol.js';
 
 const SEATS = { duel: ['p1', 'p2'], coop: ['p1', 'p2'], last: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'] };
 // AI passengers in Last Ticket, by seat: fixed to the passenger models.
@@ -9,6 +9,8 @@ const BOT_NAMES = {
   p1: 'Big Anselm', p2: 'Mr. Quill', p3: 'Old Tamsin', p4: 'Corporal Ode', p5: 'Miss Vesper', p6: 'Doctor Rao', p7: 'Ilse Brandt', p8: 'Tommy Pell',
 };
 const STRIKES = 3; // turns let go by in a row before a seat is given up
+const CHAT_KEPT = 40; // lines a room remembers, for whoever joins or comes back
+const GRACE_MS = 15000; // for a move, however late in the turn its player comes back
 const ALONE = 'Everyone else has left the train.';
 const secureRandom = () => randomInt(2 ** 32) / 2 ** 32;
 
@@ -98,7 +100,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     }
   }
 
-  function sendEvents(room, player, events) {
+  function sendEvents(room, player, events, more = {}) {
     const { game } = room;
     send(player.ws, {
       t: 'events',
@@ -106,6 +108,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       view: game.view(player.seat),
       legal: game.legal(player.seat),
       seq: room.seq,
+      ...more,
       ...(room.clockAt ? { clock: Math.max(0, room.clockAt - Date.now()) } : {}),
     });
   }
@@ -120,7 +123,9 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     stopClock(room);
     const { phase, turn } = room.game.state;
     if (phase !== 'play' || aiMoves(room, turn) || !room.seats[turn]?.ws) return; // the dropped have a clock of their own
-    const ms = Math.max(0, room.readyAt - Date.now()) + timing.turnMs;
+    const animation = Math.max(0, room.readyAt - Date.now());
+    // each move has its own time, but all of them together must fit into the turn
+    const ms = Math.max(0, Math.min(animation + timing.turnMs, room.turnEnds - Date.now()));
     room.clockAt = Date.now() + ms;
     room.clock = setTimeout(() => {
       try {
@@ -150,14 +155,19 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     vacate(room, player, reason);
   }
 
-  function broadcast(room, events) {
+  function broadcast(room, events, more) {
     room.seq += 1;
     stopAI(room);
-    if (events.some((e) => e.type === 'turnStart')) room.mover = null;
-    const animation = events.reduce((ms, e) => ms + (ANIMATION_MS[e.type] ?? 300), 0);
-    room.readyAt = Date.now() + Math.min(animation, 12000) * timing.pace;
+    const animation = Math.min(events.reduce((ms, e) => ms + (ANIMATION_MS[e.type] ?? 300), 0), 12000) * timing.pace;
+    room.readyAt = Date.now() + animation;
+    if (events.some((e) => e.type === 'turnStart')) {
+      room.mover = null;
+      room.turnEnds = room.readyAt + timing.wholeTurnMs;
+      room.graced = false;
+    } else room.turnEnds += animation;
+    if (events.some((e) => e.type === 'roundStart')) room.skips.clear();
     startClock(room);
-    for (const p of present(room)) sendEvents(room, p, events);
+    for (const p of present(room)) sendEvents(room, p, events, more);
     scheduleAI(room);
   }
 
@@ -213,6 +223,31 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     }
   }
 
+  // Nobody is left in but AI passengers. A seat held for somebody who dropped is still theirs.
+  const canSkip = (room) => room?.mode === 'last' && room.game?.state.phase === 'play'
+    && !humans(room).some((p) => room.game.state.lives[p.seat] > 0);
+  /** The rest of the game in one go, once everybody watching has asked for it. */
+  function trySkip(room) {
+    if (!canSkip(room) || !room.skips.size || !present(room).length || !present(room).every((p) => room.skips.has(p.seat))) return;
+    const { game } = room;
+    stopAI(room);
+    const all = [];
+    try {
+      while (game.state.phase === 'play') {
+        const seat = game.state.turn;
+        const legal = game.legal(seat);
+        all.push(...game.act(seat, ai.chooseAction(game.view(seat), legal, { seat, skill: ai.ROUND_SKILL?.last?.[0], rng: Math.random })));
+      }
+    } catch (err) {
+      console.error('Room closed after a game error:', err);
+      return closeRoom(room, 'The Conductor lost the thread. Please start a new game.');
+    }
+    touch(room);
+    broadcast(room, all, { quick: true });
+  }
+
+  const sendChat = (room, ws) => { if (room.chat.length) send(ws, { t: 'chats', list: room.chat }); };
+
   // ---- before the game
   /** Two-seat rooms, and full tables, leave as soon as everybody is really there. */
   function startIfFull(room) {
@@ -240,6 +275,9 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     if (arrival) room.departAt = Math.max(room.departAt, Date.now() + timing.boardMs);
     room.departTimer = setTimeout(() => depart(room), room.departAt - Date.now());
   }
+  // A seat in a public room is only held briefly while others wait there: it could go to somebody else.
+  const patience = (room) => (room.game ? timing.rejoinMs : room.public && present(room).length ? timing.strangerMs : timing.lobbyMs);
+  const holdAbsent = (room) => humans(room).forEach((p) => { if (!p.ws) holdSeat(room, p); });
   function holdSeat(room, player) {
     clearTimeout(player.dropTimer);
     player.dropTimer = setTimeout(() => {
@@ -249,7 +287,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
         console.error('Takeover failed:', err);
         closeRoom(room, 'The Conductor lost the thread. Please start a new game.');
       }
-    }, room.game ? timing.rejoinMs : timing.lobbyMs);
+    }, patience(room));
   }
   function mindHost(room) {
     clearTimeout(room.hostTimer);
@@ -272,7 +310,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     clearTimeout(room.departTimer);
     clearTimeout(room.hostTimer);
     room.departAt = 0;
-    for (const p of humans(room)) if (!p.ws) holdSeat(room, p); // no longer the patience of the waiting room
+    holdAbsent(room); // no longer the patience of the waiting room
     listChanged(room);
     const events = room.game.start();
     for (const p of present(room)) send(p.ws, { t: 'start', view: room.game.view(p.seat) });
@@ -325,6 +363,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
     announce(room);
     if (events.length) broadcast(room, events);
     else if (room.game && aiMoves(room, room.game.state.turn)) stopClock(room);
+    trySkip(room);
     tryRematch(room);
     scheduleAI(room);
   }
@@ -336,7 +375,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       if ([...rooms.values()].filter((r) => r.ip === ws.ip).length >= limits.maxRoomsPerIp) {
         return fail(ws, 'Too many games open from this address.');
       }
-      const room = { code: newCode(), mode, public: open, ai: 0, lives: null, ip: ws.ip, host: 'p1', seats: {}, game: null, seq: 0, readyAt: 0, aiTimer: null, covering: null, ready: new Set(), clock: null, clockAt: 0, departTimer: null, departAt: 0, hostTimer: null, barred: new Set() };
+      const room = { code: newCode(), mode, public: open, ai: 0, lives: null, ip: ws.ip, host: 'p1', seats: {}, game: null, seq: 0, readyAt: 0, aiTimer: null, covering: null, ready: new Set(), clock: null, clockAt: 0, turnEnds: 0, graced: false, skips: new Set(), chat: [], chatId: 0, departTimer: null, departAt: 0, hostTimer: null, barred: new Set() };
       touch(room);
       rooms.set(room.code, room);
       sendRoom(room, seatPlayer(room, 'p1', name, ws));
@@ -356,11 +395,14 @@ export function createRooms({ engine, ai, send, limits, timing }) {
         if (!room.public) ws.guesses.take(); // losing the race for a listed seat is not a guess
         return fail(ws, room.game ? 'That train has already left.' : 'That compartment is full.');
       }
+      const alone = !present(room).length;
       seatPlayer(room, seat, name, ws);
+      if (alone) holdAbsent(room); // there is somebody to hold up now
       room.ai = Math.min(room.ai, SEATS[room.mode].length - seated(room).length); // people come first
       touch(room);
       setDeparture(room, true);
       announce(room);
+      sendChat(room, ws);
       startIfFull(room);
     },
 
@@ -381,6 +423,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       listChanged(room);
       room.public = open;
       if (open) room.lives = null; // strangers get the usual game
+      holdAbsent(room);
       setDeparture(room);
       touch(room);
       announce(room);
@@ -459,6 +502,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
         return refuse();
       }
       const old = player.ws;
+      const alone = !present(room).length;
       if (old) {
         old.ref = null;
         send(old, { t: 'closed', reason: 'Your seat was taken over by another window.' });
@@ -466,14 +510,18 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       clearTimeout(player.dropTimer);
       player.ws = ws;
       ws.ref = { room, seat: player.seat };
+      if (alone && !room.game) holdAbsent(room);
       touch(room);
       setDeparture(room);
       sendRoom(room, player);
+      sendChat(room, ws);
       for (const p of humans(room)) if (p !== player && p.ws) send(p.ws, { t: 'peer', seat: player.seat, connected: true });
       listChanged(room);
       if (room.game) {
         if (room.game.state.turn === player.seat && !room.clockAt) {
           room.readyAt = 0;
+          if (!room.graced) room.turnEnds = Math.max(room.turnEnds, Date.now() + GRACE_MS); // once a turn
+          room.graced = true;
           startClock(room);
         }
         send(ws, { t: 'start', view: room.game.view(player.seat) });
@@ -498,9 +546,36 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       } catch (err) {
         return fail(ws, String(err?.message ?? 'That is not allowed.').slice(0, 200));
       }
-      player.strikes = 0;
+      // buying one thing after another is no turn: only a shot that ends it counts
+      if (events.some((e) => e.type === 'turnStart' || e.type === 'roundEnd')) player.strikes = 0;
       touch(room);
       broadcast(room, events);
+    },
+
+    // Out, with only AI passengers still in: everybody watching may ask to see how it ends, at once.
+    skip(ws) {
+      const seat = seatOf(ws);
+      const { room, player } = seat ?? {};
+      if (!canSkip(room) || room.game.state.lives[player.seat] > 0) return;
+      room.skips.add(player.seat);
+      const watching = present(room);
+      for (const p of watching) send(p.ws, { t: 'skip', asked: watching.filter((x) => room.skips.has(x.seat)).map((x) => x.seat), of: watching.length });
+      trySkip(room);
+    },
+
+    chat(ws, { text }) {
+      const seat = seatOf(ws);
+      if (!seat) return;
+      const { room, player } = seat;
+      player.words ??= bucket(5, 0.5); // kept with the seat, so reconnecting does not refill it
+      if (!player.words.take()) return fail(ws, 'One moment. You are writing too fast.');
+      const clean = sanitiseChat(text, room.public);
+      if (!clean) return;
+      const said = { id: ++room.chatId, seat: player.seat, name: player.name, text: clean };
+      room.chat.push(said);
+      if (room.chat.length > CHAT_KEPT) room.chat.shift();
+      touch(room);
+      for (const p of present(room)) send(p.ws, { t: 'chat', ...said });
     },
 
     // Both players may press these; only the first one moves the game.
@@ -559,6 +634,7 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       if (room.game?.state.turn === player.seat) stopClock(room);
       setDeparture(room);
       mindHost(room);
+      trySkip(room);
       tryRematch(room);
       scheduleAI(room);
     },

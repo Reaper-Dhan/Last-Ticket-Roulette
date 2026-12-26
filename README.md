@@ -39,11 +39,20 @@ tab copies your seat and takes it over from the first.
 - "Invite with a link" in the waiting room shares an address that leads straight to that room.
 - The host can remove somebody from the waiting room. From a public room they cannot come back.
 - A waiting room holds an absent player's seat for ten minutes, so a phone may go to sleep while its owner sends the
-  link. If the host is away for 20 seconds, somebody who is there becomes host.
+  link. In a public room with others waiting it is thirty seconds, so that nobody gone keeps a seat from somebody here.
+  If the host is away for 20 seconds, somebody who is there becomes host.
 - A public Last Ticket room leaves by itself a minute after the second player boards.
-- Each move has 45 seconds; then the gun goes on without a shot. Three missed turns in a row cost the seat (not in
+- Each move has 45 seconds, and a whole turn two minutes; then the gun goes on without a shot. Three missed turns in a row cost the seat (not in
   co-op). Whoever stays when a duel is abandoned has won it.
 - Rude names are replaced by "Passenger". These times are set in `server/config.js`, the names in `server/protocol.js`.
+
+## Chat
+
+Online players can write to their room: in the waiting room, at the table (the Chat button, or T) and after the game.
+Lines are 160 characters at most and shown as plain text. Rude words are masked, links are taken out in public rooms,
+and nobody can send more than a few lines at a time. Anyone can be muted, and chat can be turned off in Settings. The
+server keeps the last 40 lines of a room in memory, for whoever joins or reloads; they are gone when the room closes.
+The rules are in `server/protocol.js` (`sanitiseChat`), the window in `src/ui/chat.js`.
 
 ## Last Ticket: two to eight players
 
@@ -54,17 +63,18 @@ anyone who leaves; without, whoever leaves is out. Tables of five or more start 
 instead of four; in a private room the host can choose one to eight lives each. When a game ends, it restarts once every connected player asks for a rematch.
 On one computer use one tab per player.
 
+Whoever is out can stay and watch, or leave for another game. Once only AI passengers are left in, everybody watching
+can ask to skip to the end.
+
 "Play alone" seats you with one to seven AI passengers.
 
 The table grows with the company: a square for up to four, a hexagon for five or six, an octagon for seven
 or eight, with a side for everyone.
 
-## Daily ticket, record and saved story
+## Record and saved story
 
-The daily ticket is one Last Ticket game a day against three AI passengers. The first load, the shop and the rivals'
-way of playing follow from the date, so everyone starts the same game; the first finish of a day counts and can be
-shared. "Your record" keeps results, streaks and twelve stamps. The solo story goes on from the part you reached. All
-of this lives in the browser's storage (`src/ui/record.js`), not on the server.
+"Your record" keeps results, streaks and eleven stamps. The solo story goes on from the part you reached. All of this
+lives in the browser's storage (`src/ui/record.js`), not on the server.
 
 ## The figures
 
@@ -130,6 +140,7 @@ player is left. In the lobby, the host role passes to another player.
 | `src/scene/` | the train, the people, the gun and everything that moves |
 | `src/audio/` | music, ambience and effects, synthesised in the browser; the shotgun is a recording |
 | `src/ui/` | menus, story and the table's buttons |
+| `src/net.js` | the browser's side of online play |
 | `server/` | online rooms, for Node and for Cloudflare |
 | `tools/` | scripts that made the figures and mastered the shotgun |
 

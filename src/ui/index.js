@@ -4,6 +4,7 @@ import { line } from './lines.js';
 import { MARK } from './marks.js';
 import { ICON } from './icons.js';
 import { createScreens } from './screens.js';
+import { createChat } from './chat.js';
 
 const el = (html) => {
   const t = document.createElement('template');
@@ -36,17 +37,19 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       <p class="net" data-net role="status"></p>
       <ul class="feed" data-feed aria-live="polite" aria-relevant="additions"></ul>
       <p class="caption" data-caption aria-live="polite"></p>
+      <ul class="said" data-said aria-live="polite" aria-relevant="additions"></ul>
     </div>
     <div class="plates" data-foes></div>
     <p class="splash" data-splash aria-hidden="true"><b></b><span></span></p>
     <div class="prompt">
       <div class="hint panel" data-hint hidden><p></p><button type="button" data-cmd="skip">Got it, no more tips</button></div>
-      <div class="spectate" data-spectate hidden><p role="status">You are out. Watching the rest.</p><button type="button" data-cmd="ahead">Skip to the end</button></div>
+      <div class="spectate" data-spectate hidden><p role="status"></p><button type="button" data-cmd="ahead">Skip to the end</button><button type="button" data-cmd="another">Find another game</button></div>
       <p class="turn" data-turn></p>
       <button type="button" class="self" data-target="" data-self aria-keyshortcuts="S">${ICON.aim}<span><b></b><small></small></span><kbd>S</kbd></button>
     </div>
     <div class="chooser panel" data-chooser hidden role="group"></div>
-    <div class="emotes" data-emotes hidden role="group" aria-label="Emotes">${EMOTES.map(([id, text, key]) => `<button type="button" data-emote="${id}" aria-keyshortcuts="${key}">${text}</button>`).join('')}</div>
+    <div class="emotes" data-emotes hidden role="group" aria-label="Emotes">${EMOTES.map(([id, text, key]) => `<button type="button" data-emote="${id}" aria-keyshortcuts="${key}">${text}</button>`).join('')}<button type="button" class="talk" data-cmd="chat" aria-expanded="false" aria-keyshortcuts="T" title="Chat (T)">${ICON.chat}<span>Chat</span><b data-unread hidden></b></button></div>
+    <div class="chatbox panel" data-chatbox hidden></div>
     <div class="tray">
       <div class="mine" data-mine></div>
       <section class="group case" aria-labelledby="case-h">
@@ -81,6 +84,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   let clockAt = 0; // when the present turn runs out, online
   let warned = false;
   let outs = []; // seats in the order they ran out of tickets
+  let asked = ''; // who wants to skip to the end, online
+  let talking = false; // the chat is open over the table
+  let wasTyping = false;
 
   const screens = createScreens(root, {
     settings,
@@ -89,10 +95,50 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     on: {
       ...on,
       hideHud() { hud.hidden = true; document.documentElement.classList.remove('playing'); },
-      opening() { hideTip(); disarm(); closeChooser(); on.opened(); },
-      changed: () => on.changed?.(),
+      opening() { wasTyping = chat.typing; hideTip(); disarm(); closeChooser(); on.opened(); },
+      hiding() { wasTyping ||= chat.typing; },
+      changed() { placeChat(); on.changed?.(); },
     },
   });
+
+  // ---------- chat ----------
+  const chat = createChat({ said: q('[data-said]'), settings, send: (text) => on.chat(text), changed: () => chatButton() });
+  /** The box goes to the open menu if that has room for it, or else stays over the table. */
+  function placeChat() {
+    const slot = screens.name ? q('.sheet [data-chat]:not([hidden])') : null;
+    const possible = table.online && settings.chat;
+    // the game starts while you are in the middle of a word: the rest of it must not fall on the keys of the game
+    if (!slot && wasTyping && possible) talking = true;
+    q('[data-chatbox]').hidden = !(talking && possible);
+    chat.place(slot ?? q('[data-chatbox]'), !slot);
+    if (wasTyping && (slot || possible)) {
+      chat.focus();
+      wasTyping = !chat.typing; // not yet, if the table is still hidden or behind a menu
+    }
+    chatButton();
+  }
+  function chatButton() {
+    const b = q('[data-cmd="chat"]');
+    b.hidden = !settings.chat;
+    b.setAttribute('aria-expanded', String(talking));
+    const n = q('[data-unread]');
+    const { unread } = chat;
+    n.hidden = !unread;
+    n.textContent = unread > 9 ? '9+' : unread;
+    b.setAttribute('aria-label', unread ? `Chat, ${plural(unread, 'new message')}` : 'Chat');
+    q('[data-emotes]').hidden = !table.online || talking;
+  }
+  function talk(open = !talking) {
+    if (open === talking || (open && !(table.online && settings.chat))) return false;
+    const inside = chat.box.contains(document.activeElement);
+    talking = open;
+    placeChat();
+    // a touch keyboard only comes up when the line itself is touched
+    if (open && matchMedia('(pointer: fine)').matches) chat.focus();
+    else if (!open && inside) q('[data-cmd="chat"]').focus({ preventScroll: true });
+    return true;
+  }
+  chat.box.querySelector('[data-shut]').addEventListener('click', () => talk(false));
 
   // ---------- names ----------
   const mine = (seat) => seat === table.seat;
@@ -388,7 +434,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     b.hidden = !can;
     b.classList.toggle('armed', armed === table.seat);
     q('b', b).textContent = armed === table.seat ? 'Confirm: shoot yourself' : 'Shoot yourself';
-    q('small', b).textContent = (disp?.damage ?? 1) < 3 ? 'You keep the gun. Blank: your next hit takes 1 more' : 'You keep the gun. Your hits are as hard as they get';
+    q('small', b).textContent = (disp?.damage ?? 1) < 3 ? 'You keep the gun. Blank: your next hit takes 1 more' : 'Your hits are as hard as they get. Only a coin to gain';
   }
 
   function render() {
@@ -429,7 +475,12 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     selfButton();
     const out = last && s.lives[table.seat] <= 0;
     q('[data-spectate]').hidden = !(out && s.phase === 'play');
-    q('[data-cmd="ahead"]').hidden = table.online || skipping;
+    // online the rest can only be skipped once nobody but AI passengers is still in
+    const canSkip = !table.online || seats().every((id) => s.lives[id] <= 0 || table.bots?.includes(id));
+    q('[data-cmd="ahead"]').hidden = skipping || !canSkip;
+    q('[data-cmd="another"]').hidden = !table.online;
+    const watching = canSkip && asked ? asked : 'You are out. Watching the rest.';
+    if (q('[data-spectate] p').textContent !== watching) q('[data-spectate] p').textContent = watching;
     hud.classList.toggle('my-turn', myTurn());
     const turn = q('[data-turn]');
     turn.classList.toggle('me', myTurn());
@@ -452,7 +503,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     rackButtons.forEach((b, i) => fill(b, s.rack?.[i], myTurn() && allowed((a) => a.type === 'buy' && a.slot === i), true));
     caseButtons.forEach((b, i) => fill(b, bag[i], myTurn() && allowed((a) => (a.type === 'use' || a.type === 'give') && a.index === i), false));
     q('.group.case').classList.toggle('none', !bag.length);
-    q('[data-emotes]').hidden = !table.online;
+    chatButton();
   }
 
   // The last seconds of a turn are counted down beside the words that say whose it is.
@@ -504,8 +555,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function contextHint() {
     const s = disp;
     if (!guiding || !s || !myTurn()) return;
-    if (hint('first', 'More live shells left than blanks? Shoot someone else. More blanks? Shoot yourself: you keep the gun, and a blank makes your next hit stronger.')) return;
+    if (hint('first', 'More live shells left than blanks? Shoot someone else. More blanks? Shoot yourself: you keep the gun, and a blank makes your next hit stronger, up to 3 lives.')) return;
     if (partner() && hint('mate', 'You and your partner win or lose together. You can hand them your items.')) return;
+    if (s.damage >= 3 && hint('full', 'Your next hit takes 3 lives, and that is the most. Another shot at yourself can only cost you: shoot someone else now.')) return;
     if (s.damage > 1 && hint('nerve', `You held your nerve. Your next hit on someone else takes ${s.damage} lives, whenever it lands.`)) return;
     if (s.lives?.[table.seat] === 1 && hint('low', 'One life left: a live shell fired at yourself would put you out.')) return;
     if (s.bag?.[table.seat]?.length && hint('use', 'Use your items before you shoot. Using one does not end your turn.')) return;
@@ -558,6 +610,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
           fare: Object.fromEntries(seats().map((id) => [id, 2])),
         });
         outs = [];
+        skipping = false;
+        asked = '';
         clearFeed();
         render();
         say(table.mode === 'last' ? 'lastStart' : ['depart', 'tunnel', 'terminus'][e.round] ?? 'depart');
@@ -719,6 +773,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     if (cmd === 'rules') screens.rules();
     else if (cmd === 'pause') screens.pause(table.online, table.mode);
     else if (cmd === 'ahead') { skipping = true; render(); on.skip(); }
+    else if (cmd === 'another') on.another();
+    else if (cmd === 'chat') talk();
     else if (cmd === 'skip') { setGuiding(false); on.skipGuide(); }
     return undefined;
   });
@@ -739,6 +795,11 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     useItem,
     render,
     contextHint,
+    chat,
+    talk,
+    chatSetting() { if (!settings.chat) talking = false; placeChat(); },
+    /** Online: `n` of the `of` people watching want to skip to the end. */
+    skipAsked(n, of) { asked = `${n} of ${of} want to skip to the end.`; render(); },
     setGuiding,
     clearFeed,
     /** Winner first, then the others from last out to first out. */
@@ -755,7 +816,10 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     },
     setTable(next) {
       table = { offline: {}, ...next };
+      if (!table.online) talking = wasTyping = false;
       skipping = false;
+      asked = '';
+      placeChat();
       outs = [];
       document.documentElement.classList.toggle('four', table.mode === 'last');
       document.documentElement.classList.toggle('crowd', others().length > 3);
@@ -786,6 +850,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     get caption() { return q('[data-caption]').textContent; },
     show(value) {
       hud.hidden = !value;
+      placeChat();
       document.documentElement.classList.toggle('playing', value);
     },
     setReady(value) {
@@ -793,7 +858,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       if (!value) { disarm(); closeChooser(); }
       render();
     },
-    cancel: () => closeChooser() || disarm(),
+    cancel: () => closeChooser() || disarm() || talk(false),
     skipIntro() { if (!finishIntro) return false; finishIntro(); return true; },
     /** The seat a shoot key aims at: s yourself, the others clockwise. */
     keyTarget(key) {

@@ -433,7 +433,6 @@ textarea { width: 100%; font: 500 15px/1.4 var(--body); background: #0b0c10; col
 }
 
 /* ---------- the theme list: open beside the scene, so the change can be seen ---------- */
-.pair.three { grid-template-columns: auto 1fr auto; }
 .veil[data-name="themes"] { background: linear-gradient(90deg, rgba(var(--night),.6), transparent 60%); }
 .sheet[data-name="themes"] { margin: auto auto auto clamp(0px, 4vw, 72px); width: min(400px, 100%); }
 .themes { display: grid; gap: 8px; }
@@ -453,4 +452,61 @@ textarea { width: 100%; font: 500 15px/1.4 var(--body); background: #0b0c10; col
   .sheet[data-name="themes"] { margin: auto auto 0; padding: 14px 14px 12px; gap: 9px; }
   .themes { gap: 6px; } .themes b { font-size: 17px; } .themes small { font-size: 12px; line-height: 1.25; }
   .themes button { padding: 5px 10px 5px 6px; } .look { width: 46px; height: 38px; }
+}
+
+/* ---------- chat ---------- */
+.emotes .talk { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 7px; }
+.talk .ico { width: 19px; height: 19px; }
+.talk b { min-width: 20px; padding: 2px 6px; border-radius: 10px; background: var(--red); color: #fff; font: 600 13px/1.25 var(--body); }
+.said { display: flex; flex-direction: column; align-items: inherit; gap: 4px; max-width: 100%; }
+.said li { max-width: 100%; padding: 6px 13px; border-radius: 14px; background: var(--card); border: 1px solid var(--line-2); font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; animation: drop .25s ease-out;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.chatbox { right: var(--gap); bottom: calc(var(--tray) + 14px); width: 320px; padding: 10px 12px 12px; pointer-events: auto; z-index: 3; background: var(--card); }
+.chat { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.chat header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.chat h3 { margin: 0 auto 0 0; font: 600 19px/1.3 var(--sign); }
+.chat header button { min-height: 36px; padding: 4px 12px; font-size: 15px; }
+.chat details { border: 0; padding: 0; }
+.chat details[open] { order: 1; flex-basis: 100%; }
+.chat summary { font: 600 15px/36px var(--sign); min-height: 36px; padding: 0 6px; cursor: pointer; }
+.chat details div { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat [aria-pressed="true"] { text-decoration: line-through; color: var(--soft); border-style: dashed; }
+.chat ol { height: 168px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 5px; font-size: 15px; line-height: 1.4; pointer-events: auto; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+.chat ol:empty::before { content: "Nothing said yet."; color: var(--soft); }
+.chat li { overflow-wrap: anywhere; }
+.chat b, .said b { font-weight: 600; color: var(--amber); margin-right: 3px; }
+.chat .mine b, .said .mine b { color: var(--soft); }
+.chat .emote span, .said .emote span { font-style: italic; }
+.chat form { display: flex; gap: 6px; }
+.chat input { flex: 1; min-width: 0; min-height: 44px; font: 500 16px var(--body); background: #0b0c10; color: var(--text); border: 1px solid var(--line-2); border-radius: var(--r); padding: 0 12px; pointer-events: auto; }
+.chat input::placeholder { color: #8b8577; }
+.chat .note { font-size: 14px; color: #ff7a6c; }
+.chat .note:empty { display: none; }
+.sheet [data-chat] { border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px 12px; }
+.sheet .chat ol { height: auto; max-height: 148px; }
+[data-wait] { display: contents; }
+[data-wait] > * { flex: none; }
+@media (max-width: 700px) and (max-aspect-ratio: 1/1) {
+  .emotes { grid-template-columns: repeat(4, 1fr) auto; }
+  .emotes .talk { grid-column: auto; padding: 2px 9px; }
+  .talk span { display: none; }
+  .said li { font-size: 14px; padding: 5px 12px; }
+  /* at the top, where the keyboard of a phone does not cover it */
+  .chatbox { left: 8px; right: 8px; width: auto; top: calc(var(--strip) + 6px); bottom: auto; }
+  .chatbox .chat ol { height: min(24vh, 180px); }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .chatbox { top: 56px; bottom: auto; padding: 6px 10px 8px; width: 300px; }
+  .chatbox .chat { gap: 5px; }
+  .chatbox .chat ol { height: min(26vh, 110px); }
+  .emotes { grid-template-columns: 1fr 1fr; }
+}
+/* ---------- the title on a small phone: everything in reach without scrolling ---------- */
+@media (max-width: 700px) and (max-height: 760px) and (max-aspect-ratio: 1/1) {
+  .sheet[data-name="title"] { gap: 8px; }
+  .sheet[data-name="title"] h1 { font-size: 60px; }
+  [data-name="title"] .tagline { font-size: 15px; line-height: 1.3; margin-bottom: 2px; }
+  [data-name="title"] .stack, [data-name="title"] .pair { gap: 7px; }
+  [data-name="title"] .stack button.primary { font-size: 19px; padding: 7px 12px; }
+  [data-name="title"] .stack button.primary small { font-size: 12.5px; line-height: 1.25; }
 }

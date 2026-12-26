@@ -28,6 +28,23 @@ export function sanitiseName(raw) {
   return name && !isRude(name) ? name : 'Passenger';
 }
 
+// ---- chat. Shown as plain text only; what people write to strangers is tidied, never refused.
+export const MAX_CHAT = 160;
+const EDGES = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+// "ok.in we go" is only a missing space: the endings that are also words need a path after them
+const LINK = /(?:https?:\/\/|www\.)\S+|(?<![\w@.-])[\w-]+(?:\.[\w-]+)*\.(?:(?:com|net|org|io|gg|xyz|ru|app|dev)(?![\w-])(?:\/\S*)?|[a-z]{2,8}\/\S+)/giu;
+const stars = (text) => '*'.repeat(Math.min(8, [...text].length));
+// Word by word: run together, "a bit chilly" would hold a word it does not. Spelt-out words are read as one.
+const maskRude = (text) => text
+  .replace(/(?<!\S)(?:\S\s){2,}\S(?!\S)/gu, (run) => (isRude(run.replace(/\s/g, '')) ? stars(run) : run))
+  .replace(/\S+/gu, (word) => (isRude(word) || isRude(word.replace(EDGES, '')) ? stars(word) : word));
+/** One line of chat, or '' if nothing is left of it. Links are taken out where strangers may be reading. */
+export function sanitiseChat(raw, strangers = false) {
+  const line = String(raw ?? '').slice(0, 640).replace(/\s+/gu, ' ').replace(/\p{C}/gu, '').replace(/(\p{M}{3})\p{M}+/gu, '$1').trim();
+  const text = [...line].slice(0, MAX_CHAT).join('').trim();
+  return maskRude(strangers ? text.replace(LINK, '[link]') : text);
+}
+
 // Returns a fresh object holding only known fields, or null.
 function cleanAction(a) {
   if (!isObject(a)) return null;
@@ -73,6 +90,8 @@ const PARSERS = {
   emote: (m) => only(m, ['t', 'id'])
     && ((Number.isInteger(m.id) && m.id >= 0 && m.id < 32) || (typeof m.id === 'string' && /^[a-z0-9_-]{1,24}$/i.test(m.id)))
     && { t: 'emote', id: m.id },
+  chat: (m) => only(m, ['t', 'text']) && typeof m.text === 'string' && { t: 'chat', text: m.text },
+  skip: (m) => only(m, ['t']) && { t: 'skip' },
   begin: (m) => only(m, ['t']) && { t: 'begin' },
   rematch: (m) => only(m, ['t']) && { t: 'rematch' },
   next: (m) => only(m, ['t']) && { t: 'next' },
