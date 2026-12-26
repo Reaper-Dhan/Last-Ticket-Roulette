@@ -2,7 +2,7 @@
 //
 // const net = connect();            // url defaults to `ws` beside the page
 // net.on('events', ({ events, view, legal, seq }) => ...)
-// Events: every server message type (rooms room start events error peer emote chat chats skip rematch closed pong), receiving the
+// Events: every server message type (rooms room start events error peer emote point chat chats skip rematch closed pong), receiving the
 // whole message, plus 'status' -> { status: 'connecting'|'open'|'reconnecting'|'closed' }.
 // on() returns an unsubscribe function.
 
@@ -208,6 +208,7 @@ export function connect({
     next() { deliver({ t: 'next' }); },
     retry() { deliver({ t: 'retry' }); },
     emote(id) { deliver({ t: 'emote', id }); },
+    point(seat) { if (isOpen()) raw({ t: 'point', seat }); }, // on your turn: who the gun is turned toward, or null
     chat(text) { deliver({ t: 'chat', text }); }, // 160 characters at most
     skip() { deliver({ t: 'skip' }); }, // out, with only AI passengers still in
     leave() {

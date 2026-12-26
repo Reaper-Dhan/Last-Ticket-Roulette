@@ -512,6 +512,7 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
     sync(view) { director.sync(view); },
     play(event, view) { return director.play(event, view); },
     consider(seat) { director.consider(seat); },
+    point(seat) { director.point(seat); },
     setInteractive(b) {
       interactive = !!b;
       if (!interactive && hadHover) { hover(null); hadHover = false; }

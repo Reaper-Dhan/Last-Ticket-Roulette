@@ -46,6 +46,7 @@ export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, roun
     retry: () => send(game.retryRound()),
     rematch: () => send(game.rematch()),
     emote() {},
+    point() {},
     leave() { left = true; },
     aiTurn,
     playAI() {
@@ -80,7 +81,7 @@ export function hasSavedSeat() {
 const UNREACHABLE_MS = 8000;
 
 /**
- * Online play. `hooks`: rooms(mode, list) room(info) peer(seat, connected) emote(seat, id) error(text)
+ * Online play. `hooks`: rooms(mode, list) room(info) peer(seat, connected) emote(seat, id) point(by, seat) error(text)
  * chat(line) chats(lines) skip(asked, of)
  * closed(reason) status(status) unreachable().
  */
@@ -118,6 +119,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     next() { net.next(); },
     retry() { net.retry(); },
     emote(id) { net.emote(id); },
+    point(seat) { net.point(seat); },
     chat(text) { net.chat(text); },
     skip() { net.skip(); },
     begin() { net.begin(); },
@@ -161,6 +163,7 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
   });
   on('rematch', (m) => hooks.rematch(m.ready ?? []));
   on('emote', (m) => hooks.emote(m.seat, m.id));
+  on('point', (m) => hooks.point(m.by, m.seat));
   on('chat', (m) => hooks.chat(m));
   on('chats', (m) => hooks.chats(m.list ?? []));
   on('skip', (m) => hooks.skip(m.asked.length, m.of));

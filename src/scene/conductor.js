@@ -209,6 +209,30 @@ export function createRig(THREE, cfg, parts) {
     ] },
   };
 
+  // Somebody has the gun on them. Laid over whatever they are doing, three ways: hands up, a palm held out
+  // toward the barrel, or shrunk behind both arms.
+  let fear = 0, afraid = 0, shaky = true;
+  const BRAVE = new Set(['fall', 'hurt', 'aim', 'aimSelf', 'flinch']); // the body is busy with something worse
+  const top = cfg.waistY + cfg.neck[1]; // where the neck starts
+  function cower(p, t) {
+    const x = cfg.shoulder[0], way = (cfg.fright ?? 0) % 3;
+    const shake = shaky ? Math.sin(t * 41) * 0.005 + Math.sin(t * 27 + 1) * 0.004 : 0;
+    p.tap = 0; p.bob = 0; p.shrug = 0.055;
+    if (way === 0) {
+      p.lean = -0.17; p.headP = -0.04; p.headR = 0.05; p.headY = 0;
+      p.aL = [x + 0.13, top + 0.05 + shake, 0.24]; p.aR = [-x - 0.13, top + 0.04 - shake, 0.24];
+      p.fL = [0.12, 1, 0.08]; p.fR = [-0.12, 1, 0.08]; p.uL = [0, 0.1, -1]; p.uR = [0, 0.1, -1]; p.curlL = p.curlR = 0.08;
+    } else if (way === 1) {
+      p.lean = -0.13; p.twist = 0.2; p.headP = 0.04; p.headY = -0.34; p.headR = -0.1;
+      p.aR = [-x * 0.55, top - 0.1 + shake, 0.46]; p.fR = [0.1, 1, 0.12]; p.uR = [0, 0.12, -1]; p.curlR = 0.04;
+      p.aL = [x * 0.35, top - 0.24 - shake, 0.2]; p.fL = [-0.85, 0.45, 0.1]; p.uL = [0, 0.1, 1]; p.curlL = 0.3;
+    } else {
+      p.lean = -0.06; p.headP = 0.26; p.headY = 0.24; p.headR = 0.12; p.shrug = 0.08;
+      p.aL = [x * 0.5, top + 0.02 + shake, 0.3]; p.aR = [-x * 0.5, top - 0.03 - shake, 0.33];
+      p.fL = [-0.3, 1, -0.05]; p.fR = [0.3, 1, -0.05]; p.uL = [0, 0.05, -1]; p.uR = [0, 0.05, -1]; p.curlL = p.curlR = 0.22;
+    }
+  }
+
   const listeners = [];
   function finish(c) {
     if (c.done) return;
@@ -246,7 +270,7 @@ export function createRig(THREE, cfg, parts) {
   function solveArm(arm, side, a, f, u, curl, roll, shrug, sag) {
     S.set(side * cfg.shoulder[0], cfg.shoulder[1] - cfg.waistY + shrug - sag * 0.17, cfg.shoulder[2]);
     basisQuat(qH, f, u);
-    T.set(...a); T.y -= cfg.waistY + pose.bob; T.applyQuaternion(qI);
+    T.set(...a); T.y -= cfg.waistY + shown.bob; T.applyQuaternion(qI);
     T.sub(W.copy(handOff).applyQuaternion(qH));
     const d = Math.max(0.05, Math.min(cfg.L1 + cfg.L2 - 0.004, T.distanceTo(S)));
     n.subVectors(T, S).normalize();
@@ -298,9 +322,19 @@ export function createRig(THREE, cfg, parts) {
       mixPose(pose, pose, target, Math.min(1, dt * 14));
       if ((held.left -= dt) <= 0) play('idle');
     } else mixPose(pose, idle, idle, 0);
+    const busy = BRAVE.has((clip ?? held)?.name);
+    const want = cfg.fright === undefined || busy ? 0 : afraid;
+    fear += (want - fear) * Math.min(1, dt * (want > fear ? 11 : busy ? 16 : 3.5)); // up at once, down slowly
+    if (fear < 0.004) fear = 0;
+    mixPose(shown, pose, pose, 0);
+    if (fear) {
+      mixPose(cowed, idle, idle, 0);
+      cower(cowed, t);
+      mixPose(shown, pose, cowed, fear);
+    }
     apply(t);
   }
-  const keyPose = idlePose(0);
+  const keyPose = idlePose(0), cowed = idlePose(0), shown = idlePose(0);
   function buildKey(k, idle) {
     mixPose(keyPose, idle, idle, 0);
     k[1]?.(keyPose);
@@ -309,7 +343,7 @@ export function createRig(THREE, cfg, parts) {
 
   const taps = [0, 0, 0, 0];
   function apply(t) {
-    const p = pose, sag = p.sag;
+    const p = shown, sag = p.sag;
     torso.position.set(0, cfg.waistY + p.bob, 0);
     torso.rotation.set(p.lean, p.twist, p.tilt, 'XYZ');
     qT.copy(torso.quaternion); qI.copy(qT).invert();
@@ -340,7 +374,10 @@ export function createRig(THREE, cfg, parts) {
   }
 
   return {
-    pose, play, update, onPlay: (fn) => listeners.push(fn),
+    pose: shown, play, update, onPlay: (fn) => listeners.push(fn),
+    /** 0 to 1: how frightened they look. `still`: without the trembling. */
+    setFear(k, still) { afraid = k; shaky = !still; },
+    get fear() { return fear; },
     current: () => clip?.name ?? held?.name ?? 'idle',
     // world-space overrides for where to reach and what to aim at
     setReachTarget(v) { reachAt.copy(tmp.copy(v)); parts.group.worldToLocal(reachAt); },

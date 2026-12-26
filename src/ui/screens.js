@@ -362,7 +362,7 @@ export function createScreens(root, { settings, items, on, hud }) {
         <li><b>Full Carriage:</b> two to eight players, one round. 4 lives each, or 3 with five or more; the host of a private room can change that. Turns go clockwise. AI passengers only come along if the host asks for them.</li>
         <li><b>Online:</b> you have 45 seconds for each move, and two minutes for the whole turn; then the gun goes on without you. Three turns missed in a row cost you your seat, except in co-op.</li>
         <li><b>Chat:</b> online you can write to your table, before, during and after the game. You can mute anyone, or turn chat off in Settings.</li>
-        <li><b>Keys:</b> S yourself, the key on their plate for anyone else, 1–4 buy, Q W E R use, Z X C V emotes, T chat, H this page, Esc menu.</li>
+        <li><b>Keys:</b> S yourself, the key on their plate for anyone else, 1–4 buy, Q W E R use, Z X C V ready lines, T chat, H this page, Esc menu.</li>
       </ul></details>
       <button type="button" class="primary" data-cmd="close" data-focus>Close</button>`, { onClose: back || hide });
   }

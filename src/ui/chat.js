@@ -1,5 +1,7 @@
 // Chat with the other people in an online room. One box, moved to wherever it is wanted: over the table,
 // into the waiting room, or onto the ending. What others write is only ever put on the page as text.
+import { PICKER } from './emotes.js';
+
 const KEPT = 60;
 const SHOWN_MS = 7000; // for a line that arrives while the box is shut
 const BURST = 5; // lines in...
@@ -13,7 +15,8 @@ export function createChat({ said, settings, send, changed }) {
   box.innerHTML = `
     <header><h3>Chat</h3><details hidden><summary>Mute</summary><div role="group" aria-label="Mute a player"></div></details><button type="button" data-shut>Close</button></header>
     <ol role="log" aria-label="Messages" tabindex="0"></ol>
-    <form><input type="text" maxlength="160" aria-label="Message to everyone in the room" placeholder="Write to the table" autocomplete="off" enterkeyhint="send"><button type="submit">Send</button></form>
+    <div class="picker" role="group" aria-label="Emoji" hidden></div>
+    <form><button type="button" data-pick aria-label="Emoji" title="Emoji" aria-expanded="false">😀</button><input type="text" maxlength="160" aria-label="Message to everyone in the room" placeholder="Write to the table" autocomplete="off" enterkeyhint="send"><button type="submit">Send</button></form>
     <p class="note" role="status"></p>`;
   const q = (s) => box.querySelector(s);
   const log = q('ol');
@@ -69,6 +72,7 @@ export function createChat({ said, settings, send, changed }) {
     while (log.children.length > KEPT) log.firstElementChild.remove();
     if (end || mine(m.seat)) log.scrollTop = log.scrollHeight;
     if (visible()) return;
+    if (m.shown) return; // over their head already
     const li = row(m);
     said.append(li);
     while (said.children.length > 2) said.firstElementChild.remove();
@@ -86,12 +90,29 @@ export function createChat({ said, settings, send, changed }) {
     if (send(text) === false) return note('Not connected. Your message was not sent.');
     sent.push(now);
     input.value = '';
+    pick(false);
   });
+  const picker = q('.picker');
+  const pick = (open) => { picker.hidden = !open; q('[data-pick]').setAttribute('aria-expanded', String(open)); };
+  picker.append(...PICKER.map((face) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = face;
+    return b;
+  }));
+  picker.addEventListener('click', (e) => {
+    const face = e.target.closest('button')?.textContent;
+    if (!face || input.value.length + face.length > input.maxLength) return;
+    input.setRangeText(face, input.selectionStart, input.selectionEnd, 'end');
+    input.focus({ preventScroll: true });
+  });
+  q('[data-pick]').addEventListener('click', () => { pick(picker.hidden); input.focus({ preventScroll: true }); });
   // keys typed here are words, not moves
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (q('[data-shut]').hidden) input.blur();
+      if (!picker.hidden) pick(false);
+      else if (q('[data-shut]').hidden) input.blur();
       else q('[data-shut]').click();
     }
     if (e.key === 'Escape' || e.target === input) {
@@ -104,6 +125,7 @@ export function createChat({ said, settings, send, changed }) {
     add,
     read,
     visible,
+    muted: (seat, name) => hidden({ seat, name }),
     get unread() { return unread; },
     get typing() { return document.activeElement === input; },
     focus() { input.focus({ preventScroll: true }); },

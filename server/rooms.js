@@ -588,6 +588,17 @@ export function createRooms({ engine, ai, send, limits, timing }) {
       for (const p of humans(seat.room)) if (p.ws) send(p.ws, { t: 'emote', seat: seat.player.seat, id });
     },
 
+    // The one whose turn it is turns the gun toward somebody, or away again. Only for show: nothing is fired.
+    point(ws, { seat: target }) {
+      const seat = seatOf(ws);
+      const state = seat?.room.game?.state;
+      if (!state || state.phase !== 'play' || state.turn !== seat.player.seat) return;
+      if (target !== null && !(state.lives[target] > 0)) return;
+      ws.points ??= bucket(8, 3);
+      if (!ws.points.take()) return;
+      for (const p of present(seat.room)) if (p !== seat.player) send(p.ws, { t: 'point', by: seat.player.seat, seat: target });
+    },
+
     leave(ws) {
       const seat = seatOf(ws);
       if (!seat) return;

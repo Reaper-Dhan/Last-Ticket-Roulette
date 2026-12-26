@@ -5,6 +5,7 @@ import { MARK } from './marks.js';
 import { ICON } from './icons.js';
 import { createScreens } from './screens.js';
 import { createChat } from './chat.js';
+import { EMOTES, FACES, PLEAS, emoteOf } from './emotes.js';
 
 const el = (html) => {
   const t = document.createElement('template');
@@ -15,7 +16,8 @@ const ORDER = { solo: ['p1', 'con'], duel: ['p1', 'p2'], coop: ['p1', 'con', 'p2
 const CASE_KEYS = ['Q', 'W', 'E', 'R'];
 const FOE_KEYS = 'DFGJKLP'; // clockwise from your left
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
-export const EMOTES = [['nice', 'Nice shot', 'Z'], ['careful', 'Careful!', 'X'], ['trust', 'Trust me', 'C'], ['luck', 'Good luck', 'V']];
+const POP_MS = 2600; // an emote over a head
+const faces = (list) => list.map(([id, face, name]) => `<button type="button" data-emote="${id}" aria-label="${name}" title="${name}">${face}</button>`).join('');
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const lives = (n) => plural(n, 'life', 'lives');
 
@@ -40,6 +42,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       <ul class="said" data-said aria-live="polite" aria-relevant="additions"></ul>
     </div>
     <div class="plates" data-foes></div>
+    <div class="pops" data-pops aria-live="polite" aria-relevant="additions"></div>
     <p class="splash" data-splash aria-hidden="true"><b></b><span></span></p>
     <div class="prompt">
       <div class="hint panel" data-hint hidden><p></p><button type="button" data-cmd="skip">Got it, no more tips</button></div>
@@ -48,7 +51,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       <button type="button" class="self" data-target="" data-self aria-keyshortcuts="S">${ICON.aim}<span><b></b><small></small></span><kbd>S</kbd></button>
     </div>
     <div class="chooser panel" data-chooser hidden role="group"></div>
-    <div class="emotes" data-emotes hidden role="group" aria-label="Emotes">${EMOTES.map(([id, text, key]) => `<button type="button" data-emote="${id}" aria-keyshortcuts="${key}">${text}</button>`).join('')}<button type="button" class="talk" data-cmd="chat" aria-expanded="false" aria-keyshortcuts="T" title="Chat (T)">${ICON.chat}<span>Chat</span><b data-unread hidden></b></button></div>
+    <div class="plead" data-plead hidden role="group" aria-label="Answer the gun">${faces(PLEAS)}</div>
+    <div class="emotes faced" data-emotes hidden role="group" aria-label="Emotes"><div class="faces">${faces(FACES)}</div>${EMOTES.map(([id, text, key]) => `<button type="button" data-emote="${id}" aria-keyshortcuts="${key}">${text}</button>`).join('')}<button type="button" class="swap" data-cmd="swap" aria-label="Emoji or words"><span>Abc</span><span>😀</span></button><button type="button" class="talk" data-cmd="chat" aria-expanded="false" aria-keyshortcuts="T" title="Chat (T)">${ICON.chat}<span>Chat</span><b data-unread hidden></b></button></div>
     <div class="chatbox panel" data-chatbox hidden></div>
     <div class="tray">
       <div class="mine" data-mine></div>
@@ -182,12 +186,13 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function hideTip() { tip.hidden = true; }
   /** Tooltip for objects picked in the 3D scene. */
   function hover(target, point) {
-    if (!target || !disp || screens.name) return hideTip();
+    // a person: their plate lights up. A label at the pointer would cover the face
+    for (const [seat, b] of plates) b.classList.toggle('over', target?.kind === 'seat' && target.seat === seat);
+    if (!target || target.kind === 'seat' || !disp || screens.name) return hideTip();
     const id = target.kind === 'rack' ? disp.rack[target.slot] : target.kind === 'case' ? disp.bag[table.seat]?.[target.index] : null;
     if (id) return showTip(id, point);
-    const text = target.kind === 'self' ? 'Shoot yourself' : target.kind === 'seat' ? shootLabel(target.seat) : null;
-    if (!text) return hideTip();
-    tip.innerHTML = `<strong>${text}</strong>`;
+    if (target.kind !== 'self') return hideTip();
+    tip.innerHTML = '<strong>Shoot yourself</strong>';
     place(point);
   }
 
@@ -275,6 +280,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       return on.action({ type: 'shoot', target: seat });
     }
     armed = seat;
+    on.armed?.(seat);
     clearTimeout(armTimer);
     armTimer = setTimeout(disarm, 7000);
     hud.classList.add('arming');
@@ -286,7 +292,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     const was = armed;
     armed = null;
     hud.classList.remove('arming');
-    if (was) render();
+    if (was) { on.armed?.(null); render(); }
     return !!was;
   }
 
@@ -356,6 +362,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   function anchor(points, busy) {
     hud.classList.toggle('shooting', !!busy);
     const W = innerWidth;
+    heads = points;
+    for (const [seat, pop] of pops) hang(seat, pop);
     const upright = W <= 700 && innerHeight >= W; // the strip across the top, as in style.css
     ammoBox ||= q('.ammo').getBoundingClientRect();
     if (listed()) return; // the plates stand in rows instead
@@ -380,6 +388,61 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       if (b._tip !== tip) b.style.setProperty('--tip', b._tip = tip);
     }
   }
+  // ---------- emotes over heads ----------
+  let heads = {}; // where each one is on the screen
+  const pops = new Map(); // seat -> what hangs there now
+  /** Beside the head, or over your own card: you do not see your own. */
+  function hang(seat, pop) {
+    const p = heads[seat];
+    let x, y;
+    const w = (pop._w ||= pop.offsetWidth);
+    if (mine(seat) || !p) {
+      if (pop._at) return;
+      const r = q('[data-mine]').getBoundingClientRect();
+      x = r.left + 14;
+      y = r.top - 62;
+    } else {
+      const off = innerWidth <= 700 ? 15 : Math.max(24, innerHeight * 0.038);
+      const left = p.x + off + w > innerWidth - 6;
+      x = left ? p.x - off - w : p.x + off;
+      y = Math.max(6, p.y + 6);
+      if (pop._left !== left) pop.classList.toggle('left', pop._left = left);
+    }
+    const move = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    if (pop._at !== move) pop.style.transform = pop._at = move;
+  }
+  /** Somebody shows an emoji or says one of the ready lines. */
+  function pop(seat, id) {
+    const e = emoteOf(id);
+    if (!e || !disp || (!mine(seat) && chat.muted(seat, table.names[seat]))) return;
+    pops.get(seat)?.remove();
+    const b = el('<div class="pop"><span class="from"></span><b></b></div>');
+    q('.from', b).textContent = `${nameOf(seat)}: `;
+    const said = q('b', b);
+    said.textContent = e.face ?? e.text;
+    if (e.face) { said.setAttribute('role', 'img'); said.setAttribute('aria-label', e.name); }
+    b.classList.toggle('words', !e.face);
+    q('[data-pops]').append(b);
+    pops.set(seat, b);
+    hang(seat, b);
+    setTimeout(() => { b.remove(); if (pops.get(seat) === b) pops.delete(seat); }, POP_MS);
+  }
+  // ---------- the gun, in somebody else's hands ----------
+  let aimed = null; // { by, seat }: who they have turned it toward
+  let pleadTimer = 0;
+  /** Online: offer an answer while the gun is on you, and a moment longer. */
+  function plead(on_) {
+    clearTimeout(pleadTimer);
+    const box = q('[data-plead]');
+    if (on_) box.hidden = !table.online;
+    else if (!box.hidden) pleadTimer = setTimeout(() => { box.hidden = true; }, 1400);
+  }
+  function pointed(by, seat) {
+    aimed = by && seat ? { by, seat } : null;
+    plead(!!aimed && mine(seat) && !mine(by));
+    render();
+  }
+
   // Many heads side by side: nudge neighbouring plates apart until none covers another.
   function spread(at) {
     at.sort((a, b) => a.p.x - b.p.x);
@@ -485,7 +548,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     const turn = q('[data-turn]');
     turn.classList.toggle('me', myTurn());
     turn.textContent = s.phase !== 'play' || !s.loadSize ? '' : myTurn() ? (armed ? `Aiming at ${mine(armed) ? 'yourself' : obj(armed)}. Choose again to fire.` : 'Your turn. Who do you shoot?')
-      : mine(s.turn) ? '' : `${s.turn === 'con' ? 'The Conductor' : nameOf(s.turn)} is deciding…`;
+      : mine(s.turn) ? '' : aimed?.by === s.turn ? `${nameOf(s.turn)} points the gun at ${aimed.seat === s.turn ? 'their own head' : obj(aimed.seat)}`
+        : `${s.turn === 'con' ? 'The Conductor' : nameOf(s.turn)} is deciding…`;
+    turn.classList.toggle('threat', aimed?.by === s.turn && mine(aimed.seat) && !mine(s.turn));
 
     const bag = s.bag?.[table.seat] ?? [];
     const fill = (b, id, usable, shop) => {
@@ -766,7 +831,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     if (!b) return;
     on.gesture();
     if (b.dataset.target) return aim(b.dataset.target, 'button');
-    if (b.dataset.emote) return on.emote(b.dataset.emote);
+    if (b.dataset.emote) { if (b.closest('[data-plead]')) q('[data-plead]').hidden = true; return on.emote(b.dataset.emote); }
     const cmd = b.dataset.cmd;
     if (!cmd) return undefined;
     on.click();
@@ -775,6 +840,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     else if (cmd === 'ahead') { skipping = true; render(); on.skip(); }
     else if (cmd === 'another') on.another();
     else if (cmd === 'chat') talk();
+    else if (cmd === 'swap') q('[data-emotes]').classList.toggle('faced');
     else if (cmd === 'skip') { setGuiding(false); on.skipGuide(); }
     return undefined;
   });
@@ -797,6 +863,9 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     contextHint,
     chat,
     talk,
+    pop,
+    pointed,
+    plead,
     chatSetting() { if (!settings.chat) talking = false; placeChat(); },
     /** Online: `n` of the `of` people watching want to skip to the end. */
     skipAsked(n, of) { asked = `${n} of ${of} want to skip to the end.`; render(); },
@@ -819,6 +888,10 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       if (!table.online) talking = wasTyping = false;
       skipping = false;
       asked = '';
+      aimed = null;
+      q('[data-plead]').hidden = true;
+      for (const b of pops.values()) b.remove();
+      pops.clear();
       placeChat();
       outs = [];
       document.documentElement.classList.toggle('four', table.mode === 'last');

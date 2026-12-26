@@ -72,7 +72,7 @@ function client(t, url, { storage = memory(), bytes = [] } = {}) {
   const net = connect({ url, WebSocket: Recording, storage, backoffMs: 10, maxBackoffMs: 50 });
   t.after(() => net.close());
   const log = [];
-  for (const type of ['rooms', 'room', 'start', 'events', 'error', 'peer', 'emote', 'chat', 'chats', 'skip', 'rematch', 'closed', 'pong']) net.on(type, (m) => log.push(m));
+  for (const type of ['rooms', 'room', 'start', 'events', 'error', 'peer', 'emote', 'point', 'chat', 'chats', 'skip', 'rematch', 'closed', 'pong']) net.on(type, (m) => log.push(m));
   return { net, log, bytes, storage, sockets };
 }
 
@@ -337,6 +337,30 @@ test('wrong turn, spoofed seat, room full, bad code, emotes and early next', asy
   assert.match((await expect(third, 'error')).message, /already left/);
   third.net.join(code === 'ZZZZ' ? 'YYYY' : 'ZZZZ', 'Cy');
   assert.match((await expect(third, 'error')).message, /No game/);
+});
+
+test('the gun can be turned toward somebody: the others are told, and nothing moves', async (t) => {
+  const eng = watched(5);
+  const app = await server(t, { engine: eng });
+  const { a, b } = await pair(t, app.url, 'duel');
+  const { view } = await expect(a, 'events');
+  await expect(b, 'events');
+  const [holder, other] = view.turn === 'p1' ? [a, b] : [b, a];
+  const them = other.net.state.seat;
+  const played = eng.truth.events.length;
+  other.net.point(view.turn); // not their gun
+  holder.net.point('p7'); // nobody sits there
+  holder.net.point(them);
+  assert.deepEqual(await expect(other, 'point'), { t: 'point', by: view.turn, seat: them });
+  holder.net.point(null);
+  assert.equal((await expect(other, 'point')).seat, null);
+  assert.equal(eng.truth.events.length, played, 'nothing moved');
+  for (let i = 0; i < 25; i++) holder.net.point(i % 2 ? null : them);
+  holder.net.emote('lol');
+  await expect(other, 'emote');
+  const told = other.log.filter((m) => m.t === 'point').length;
+  assert.ok(told <= 9, `a waving gun is not passed on for ever: ${told}`);
+  assert.equal(holder.log.filter((m) => m.t === 'point').length, 0, 'and the holder hears nothing back');
 });
 
 test('public rooms are listed, private ones are not, and the list keeps up', async (t) => {
@@ -1098,6 +1122,11 @@ test('chat is tidied word by word, and links are kept from strangers', () => {
     ['see https://a.b/c', 'see https://a.b/c'], ['ok.in we go', 'ok.in we go', true], ['नमस्ते', 'नमस्ते', true], ['\u0000\u202e', ''],
   ]) assert.equal(sanitiseChat(text, open), clean);
   assert.equal(sanitiseChat('x'.repeat(900)).length, MAX_CHAT);
+  // emoji made of several stay whole; an invisible character anywhere else does not
+  const whole = ['👨‍👩‍👧', '🏴‍☠️', '👩🏽‍🚀', '❤️‍🔥', '👍🏽', '🇮🇳', '1️⃣', '🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}'];
+  for (const face of whole) { assert.equal(sanitiseChat(`a ${face} b`), `a ${face} b`); assert.equal(sanitiseName(face), face); }
+  assert.equal(sanitiseChat('a\u200Db \u202Ec 😀\u200D d 🏴\u{E0067}\u{E0062}\u{E0068}'), 'ab c 😀 d 🏴');
+  assert.equal(sanitiseName('👨‍👩‍👧'.repeat(4)), '👨‍👩‍👧'.repeat(3) + '👨');
   assert.ok(sanitiseChat(`Z${'\u0301'.repeat(100)}`).length < 8);
   const slow = performance.now();
   for (const c of ['a.', 'a ', 'a-', 'f', '1', '\u0301', 'www.']) sanitiseChat(c.repeat(640), true);

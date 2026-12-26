@@ -7,8 +7,8 @@
 :root {
   --ink: #0b0c10; --glass: rgba(13,14,19,.82); --line: rgba(232,214,178,.16); --line-2: rgba(232,214,178,.34);
   --text: #f1e8d6; --soft: #b9b1a1; --amber: #f0ad45; --amber-soft: rgba(240,173,69,.3); --red: #e0392b; --red-2: #b3261b; --green: #6cc48a; --bone: #efe6d2;
-  --sign: "Roboto Condensed", "Arial Narrow", sans-serif;
-  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --sign: "Roboto Condensed", "Arial Narrow", 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  --body: "Inter", "Segoe UI", 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', system-ui, sans-serif;
   --tray: 150px; --strip: 0px; --gap: 14px; --r: 8px;
   --bar: #0d0e13; --card: #14151b; --night: 8,8,11; /* the tray, small cards, and the shade behind a menu */
 }
@@ -120,8 +120,8 @@ kbd { font: 600 12px/1 var(--body); border: 1px solid currentColor; border-radiu
 .go .ico { width: 18px; height: 18px; stroke-width: 2; }
 .go kbd { font-size: 11px; }
 .plate.can .go { display: flex; }
-.plate.can:hover, .plate.can:focus-visible { border-color: var(--red); background: rgba(48,14,12,.92); }
-.plate.can:hover .go { background: #f4493a; }
+.plate.can:is(:hover, .over), .plate.can:focus-visible { border-color: var(--red); background: rgba(48,14,12,.92); }
+.plate.can:is(:hover, .over) .go { background: #f4493a; }
 .plate.mate .go { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--soft); }
 .plate.active { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber), 0 6px 20px rgba(0,0,0,.45); }
 .plate:not(.can) { background: color-mix(in srgb, var(--bar) 66%, transparent); pointer-events: none; }
@@ -514,6 +514,44 @@ textarea { width: 100%; font: 500 15px/1.4 var(--body); background: #0b0c10; col
   .chatbox .chat { gap: 5px; }
   .chatbox .chat ol { height: min(26vh, 110px); }
   .emotes { grid-template-columns: 1fr 1fr; }
+}
+/* ---------- emotes: the row of faces, what hangs over a head, and an answer to the gun ---------- */
+.faces { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.emotes .faces button { padding: 0; min-width: 0; font-size: 21px; line-height: 1; }
+.emotes .swap { display: none; }
+.pops { inset: 0; pointer-events: none; z-index: 2; }
+.pop { position: absolute; left: 0; top: 0; }
+.pop b { display: block; font: 400 38px/1 var(--body); padding: 7px 9px; background: var(--bone); color: #17130c; border-radius: 16px 16px 16px 3px; box-shadow: 0 6px 20px rgba(0,0,0,.55); transform-origin: 0 100%; animation: pop 2.6s both; }
+.pop.left b { border-radius: 16px 16px 3px 16px; transform-origin: 100% 100%; }
+.pop.words b { font: 600 18px/1.2 var(--sign); padding: 8px 13px; white-space: nowrap; }
+.pop .from { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@keyframes pop { 0% { opacity: 0; scale: .2; } 7% { opacity: 1; scale: 1.18; } 12%, 86% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: .9; } }
+@keyframes shown { 0%, 100% { opacity: 0; } 8%, 88% { opacity: 1; } }
+.reduced .pop b { animation-name: shown; }
+.plead { left: 50%; translate: -50% 0; bottom: calc(var(--tray) + 62px); display: flex; gap: 8px; z-index: 2; }
+.plead button { width: 56px; height: 52px; padding: 0; font-size: 28px; line-height: 1; background: var(--glass); border-color: var(--red); }
+.turn.threat { background: var(--red); color: #fff; }
+.chat [data-pick] { flex: none; width: 44px; min-height: 44px; padding: 0; font-size: 20px; }
+.picker { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+.picker button { min-width: 0; min-height: 32px; padding: 0; font-size: 19px; line-height: 1; background: none; border-color: transparent; }
+/* a touch keyboard has its own */
+@media (hover: none) { .chat [data-pick], .chat .picker { display: none; } }
+/* no room for faces and words at once: one button changes between them */
+@media (max-width: 700px) and (max-aspect-ratio: 1/1), (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .emotes .swap { display: block; padding: 2px 9px; }
+  .emotes:not(.faced) :is(.faces, .swap span:first-child), .emotes.faced :is([data-emote]:not(.faces *), .swap span:last-child) { display: none; }
+  .emotes .faces button { font-size: 19px; }
+  .pop b { font-size: 28px; padding: 5px 7px; }
+  .pop.words b { font-size: 15px; padding: 6px 10px; }
+  .plead { bottom: calc(var(--tray) + 42px); } .plead button { height: 44px; }
+}
+@media (max-width: 700px) and (max-aspect-ratio: 1/1) {
+  .emotes { grid-template-columns: repeat(4, 1fr) auto auto; }
+  .faces { grid-column: 1 / 5; gap: 3px; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .emotes .talk { grid-column: auto; }
+  .faces { grid-template-columns: repeat(4, 1fr); }
 }
 /* ---------- the title on a small phone: everything in reach without scrolling ---------- */
 @media (max-width: 700px) and (max-height: 760px) and (max-aspect-ratio: 1/1) {

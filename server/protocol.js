@@ -17,14 +17,17 @@ export function isRude(name) {
   return RUDE_ALONE.test(plain.replace(/[^a-z]+/g, ' ')) || RUDE_ANYWHERE.test(plain.replace(/[^a-z]+/g, ''));
 }
 
+// Some emoji are several joined by an invisible character: a family, the pirate flag. Between two pictures the
+// joiner stays, and so do the flags of England, Scotland and Wales. Everywhere else what cannot be seen goes.
+const UNSEEN = /((?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D(?=\p{Extended_Pictographic})|(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F})|\p{C}/gu;
+const seen = (text) => text.replace(UNSEEN, (_, kept) => kept ?? '');
+/** The first `n` characters, without half an emoji left hanging. */
+const clip = (text, n) => [...text].slice(0, n).join('').replace(/[\u200D\u{E0020}-\u{E007E}]+$/u, '').trim();
+
 export function sanitiseName(raw) {
   const text = typeof raw === 'string' ? raw : '';
-  const clean = text
-    .slice(0, 200)
-    .replace(/\s+/gu, ' ')
-    .replace(/[\p{C}<>]/gu, '') // control, format (bidi overrides), unassigned, markup brackets
-    .trim();
-  const name = [...clean].slice(0, 16).join('').trim();
+  // control, format (bidi overrides), unassigned, markup brackets
+  const name = clip(seen(text.slice(0, 200).replace(/\s+/gu, ' ')).replace(/[<>]/g, '').trim(), 16);
   return name && !isRude(name) ? name : 'Passenger';
 }
 
@@ -40,8 +43,8 @@ const maskRude = (text) => text
   .replace(/\S+/gu, (word) => (isRude(word) || isRude(word.replace(EDGES, '')) ? stars(word) : word));
 /** One line of chat, or '' if nothing is left of it. Links are taken out where strangers may be reading. */
 export function sanitiseChat(raw, strangers = false) {
-  const line = String(raw ?? '').slice(0, 640).replace(/\s+/gu, ' ').replace(/\p{C}/gu, '').replace(/(\p{M}{3})\p{M}+/gu, '$1').trim();
-  const text = [...line].slice(0, MAX_CHAT).join('').trim();
+  const line = seen(String(raw ?? '').slice(0, 640).replace(/\s+/gu, ' ')).replace(/(\p{M}{3})\p{M}+/gu, '$1').trim();
+  const text = clip(line, MAX_CHAT);
   return maskRude(strangers ? text.replace(LINK, '[link]') : text);
 }
 
@@ -90,6 +93,7 @@ const PARSERS = {
   emote: (m) => only(m, ['t', 'id'])
     && ((Number.isInteger(m.id) && m.id >= 0 && m.id < 32) || (typeof m.id === 'string' && /^[a-z0-9_-]{1,24}$/i.test(m.id)))
     && { t: 'emote', id: m.id },
+  point: (m) => only(m, ['t', 'seat']) && (m.seat === null || SEAT_IDS.has(m.seat)) && { t: 'point', seat: m.seat },
   chat: (m) => only(m, ['t', 'text']) && typeof m.text === 'string' && { t: 'chat', text: m.text },
   skip: (m) => only(m, ['t']) && { t: 'skip' },
   begin: (m) => only(m, ['t']) && { t: 'begin' },

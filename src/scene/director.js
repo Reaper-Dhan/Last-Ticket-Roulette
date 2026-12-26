@@ -182,6 +182,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   const quatLook = (dir) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(dir, V(0, 0, 0), UP));
   const restYaw = () => Math.PI / 2; // barrel to the right, stock to the left
   let held = false, restAim = 0;
+  let pointed = null; // who another player online has turned the gun toward: { kind, seat }
+  let sights = null; // the seat a raised gun is levelled at
   function restPose() {
     return { pos: L.gun.clone(), quat: new THREE.Quaternion().setFromAxisAngle(UP, restYaw() + restAim), roll: Math.PI / 2 };
   }
@@ -622,7 +624,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     tweens.cancelAll();
     fx.clear();
     hush(0);
-    struck = null;
+    struck = pointed = sights = null;
     if (chars.near) chars.near.aim = null;
     rig.turn(null);
     lastView = view ?? null;
@@ -1221,6 +1223,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       fadeHush(atMe ? 1 : 0.65, 0.5);
       // lifted, then levelled
       cue('aim', { by, target });
+      pointed = null;
+      sights = self ? null : target;
       if (c) {
         c.aim = { target, self, ahead: rig.ahead(1.2).sub(rig.camera()).setY(-0.2) };
         c.lunge = 0;
@@ -1255,6 +1259,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       // how far off the barrel is, in degrees (tooling)
       const aimAt = self ? (c ? c.model.headAnchor.getWorldPosition(new THREE.Vector3()) : rig.camera().clone()) : atMe ? rig.camera().clone() : headOf(target).add(V(0, -0.12, 0));
       lastAim = { by, target, degrees: Math.round(THREE.MathUtils.radToDeg(dir.angleTo(aimAt.sub(mouth)))) };
+      sights = null;
       cue('fire', { kind, by, target }); // the same frame as the flash or the click
       if (kind === 'live') {
         const power = rig.flash(atMe ? 1 : 0.55); // capped for photosensitive players
@@ -1522,7 +1527,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     return out;
   }
   function aimPreview() {
-    const t = hovered?.userData.target ?? considered;
+    const t = pointed ?? hovered?.userData.target ?? considered;
     if (!t || mode !== 'play') return 0;
     if (t.kind === 'self') return -1.15;
     if (t.kind === 'seat' && L.small < 1) { // straight at them: the chairs are too close for a rough guess
@@ -1531,6 +1536,23 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     }
     if (t.kind === 'seat') return { left: 2.3, far: 1.2, right: -0.2 }[roleOf(t.seat)] ?? 0;
     return 0;
+  }
+
+  /** Whoever has the gun turned on them shows it, and the fewer lives they have the more. */
+  function frighten() {
+    const t = held ? null : pointed ?? hovered?.userData.target ?? considered;
+    const seat = mode !== 'play' ? null : sights ?? (t?.kind === 'seat' && t.seat !== v.turn ? t.seat : null);
+    for (const role of OTHERS) {
+      const c = chars[role];
+      if (!c || !roles[role]) continue;
+      const at = roles[role] === seat && !v.out[seat] && v.lives[seat] > 0;
+      const k = at ? (v.lives[seat] > 2 ? 0.8 : v.lives[seat] > 1 ? 0.9 : 1) : 0;
+      c.model.setFear?.(k, reduced);
+      if (c.kind !== 'conductor' || held) continue;
+      // nothing frightens him, but his lamp gives him away
+      if (at && !c.watchful) { c.watchful = c.mood || 'calm'; setMood(role, 'wary'); }
+      else if (!at && c.watchful) { if (c.mood === 'wary') setMood(role, c.watchful); c.watchful = ''; }
+    }
   }
 
   // ---------- per frame ----------
@@ -1574,6 +1596,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     contactShadows();
     blood.update(dt * slow);
     swapIn();
+    frighten();
     for (const role of OTHERS) if (chars[role] && roles[role]) safely(() => chars[role].model.update(dt, t));
     if (chars.host) safely(() => chars.host.model.update(dt, t));
     if (chars.near?.aim || chars.near?.dead) safely(() => chars.near.model.update(dt * slow, t));
@@ -1635,6 +1658,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     expect,
     sync, play, update, setHover, crowns, busy: () => held,
     consider(seat) { considered = seat ? (seat === mine ? { kind: 'self' } : { kind: 'seat', seat }) : null; },
+    /** Another player turns the gun toward `seat`, or away (null). */
+    point(seat) { pointed = seat && !held ? { kind: seat === mine ? 'self' : 'seat', seat } : null; },
     snapshot, setSeats, setPortrait, aim: () => lastAim,
     cast: () => ({ chars, mouth: muzzleWorld(), dir: barrelDir(), camera: rig.camera().clone() }), // tooling
     pickables: () => pickables.filter((m) => m.userData.active()),

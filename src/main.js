@@ -1,6 +1,7 @@
 import { THEMES, themeOf, anotherTheme } from './themes.js';
 import { PROLOGUE, CHAPTERS, CHOICES, EPILOGUES, DEFEATS, DUEL_END, LAST_END } from './ui/story.js';
-import { createUI, EMOTES } from './ui/index.js';
+import { createUI } from './ui/index.js';
+import { DREAD, EMOTES, emoteOf } from './ui/emotes.js';
 import { load, save, prefersReducedMotion } from './ui/store.js';
 import { itemTable } from './ui/items.js';
 import { result, stamp, watch } from './ui/record.js';
@@ -116,7 +117,8 @@ async function boot() {
     speed,
     on: {
       gesture,
-      consider: (seat) => attempt(() => scene?.consider(canAct() ? seat : null)),
+      consider: (seat) => turnGun({ plate: seat }),
+      armed: (seat) => turnGun({ armed: seat }),
       click: () => sfx('click'),
       reducedMotion,
       online: () => !!session?.online,
@@ -218,8 +220,8 @@ async function boot() {
       // the scene times its own sounds: a shot is heard on the exact flash or click
       onCue: (name, opts) => {
         attempt(() => audio?.play(name, opts));
-        if (name === 'aim') heart({ danger: threat(opts) });
-        if (name === 'fire') { heart({ danger: 0 }); onShot?.(); }
+        if (name === 'aim') { heart({ danger: threat(opts) }); if (opts.by !== opts.target) dread(opts.target); ui.plead(session?.seat === opts.target && opts.by !== opts.target); }
+        if (name === 'fire') { heart({ danger: 0 }); ui.plead(false); onShot?.(); }
       },
       quality: settings.quality,
       theme,
@@ -281,6 +283,47 @@ async function boot() {
     const ready = canAct();
     ui.setReady(ready);
     attempt(() => scene?.setInteractive(ready));
+    turnGun({});
+  }
+
+  // Before a shot the gun can be turned toward anybody. The one it points at is frightened, and online everybody sees it.
+  const over = { armed: null, plate: null, figure: null }; // where you have it from
+  let toward = null; // whom you turn it toward,
+  let told = null; // what the others know of that,
+  let toldAt = 0, tellTimer = 0;
+  let theirs = null; // and whom somebody else does: { by, seat }
+  function turnGun(change) {
+    Object.assign(over, change);
+    const seat = canAct() ? over.armed ?? over.plate ?? over.figure : null;
+    if (seat === toward) return;
+    toward = seat;
+    attempt(() => scene?.consider(seat));
+    clearTimeout(tellTimer);
+    if (!session || session.pending || running) return;
+    // a pointer only passing over somebody is not pointing at them
+    tellTimer = setTimeout(tell, Math.max(180, toldAt + 350 - Date.now()));
+  }
+  function tell() {
+    if (toward && toward !== session?.seat) dread(toward);
+    if (!session?.online || !session.connected || told === toward) return;
+    told = toward;
+    toldAt = Date.now();
+    session.point(toward);
+  }
+  /** Somebody else's gun, once everything before it has been played. */
+  function showTheirs() {
+    const now = !running && ui.view?.phase === 'play' && theirs?.by === ui.view.turn && ui.view.lives[theirs.seat] > 0 ? theirs : null;
+    attempt(() => scene?.point(now?.seat ?? null));
+    ui.pointed(now?.by, now?.seat);
+    heart({ danger: now && now.by !== session.seat ? 0.7 * threat({ target: now.seat }) : 0 });
+    if (now && now.by !== now.seat) dread(now.seat);
+  }
+  /** An AI passenger with the gun on them has something to say about it, though not every time. */
+  const dreaded = {};
+  function dread(seat) {
+    if (session?.mode !== 'last' || !session.bots?.includes(seat) || Date.now() - (dreaded[seat] ?? 0) < 5000) return;
+    dreaded[seat] = Date.now();
+    if (Math.random() < 0.75) ui.pop(seat, DREAD[Math.floor(Math.random() * DREAD.length)][0]);
   }
 
   const gate = async () => {
@@ -332,6 +375,8 @@ async function boot() {
 
   /** Both kinds of session feed this. */
   function emit(batch) {
+    told = theirs = null; // the table forgets where the gun was turned with every move
+    ui.pointed(null);
     queue.push(batch);
     pump();
   }
@@ -397,6 +442,7 @@ async function boot() {
     refreshReady();
     if (view.phase === 'play') {
       ui.contextHint();
+      if (theirs) showTheirs();
       return;
     }
     endPending = true;
@@ -521,6 +567,7 @@ async function boot() {
     if (key && key !== lastHover) sfx('hover');
     lastHover = key;
     ui.hover(canAct() ? target : null, point);
+    turnGun({ figure: target?.kind === 'seat' ? target.seat : target?.kind === 'self' ? session?.seat ?? null : null });
     canvas.style.cursor = target && canAct() ? 'pointer' : '';
   }
 
@@ -540,6 +587,8 @@ async function boot() {
     ui.clock(0);
     gone = '';
     earned = [];
+    theirs = told = null;
+    ui.pointed(null);
     heart(null);
   }
 
@@ -636,6 +685,7 @@ async function boot() {
         peer(seat, connected) {
           const name = created.names[seat] ?? 'Your partner';
           ui.peer(seat, connected);
+          if (!connected && theirs?.by === seat) { theirs = null; showTheirs(); }
           if (!seated) {
             if (room && screens.name === 'waiting') screens.waiting(room = { ...room, players: created.players });
             return;
@@ -650,8 +700,15 @@ async function boot() {
           screens.rematchState(`Asking for a rematch: ${who.join(', ')}.`);
         },
         emote(seat, id) {
-          const text = EMOTES.find((e) => e[0] === id)?.[1];
-          if (text) ui.chat.add({ seat, name: created.names[seat] ?? 'Somebody', text, emote: true });
+          if (session !== created) return;
+          ui.pop(seat, id);
+          const text = emoteOf(id)?.text;
+          if (text) ui.chat.add({ seat, name: created.names[seat] ?? 'Somebody', text, emote: true, shown: true });
+        },
+        point(by, seat) {
+          if (session !== created || !seated) return;
+          theirs = seat ? { by, seat } : null;
+          if (!running) showTheirs();
         },
         chat(line) { if (session === created) ui.chat.add(line); },
         chats(lines) { if (session === created) ui.chat.load(lines); },
@@ -721,7 +778,7 @@ async function boot() {
 
   let emoteAt = 0;
   function sendEmote(id) {
-    if (!session?.online || Date.now() - emoteAt < 1500) return;
+    if (!session?.online || Date.now() - emoteAt < 1000) return;
     emoteAt = Date.now();
     session.emote(id);
   }

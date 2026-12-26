@@ -120,7 +120,7 @@ function stainable(m, stain) {
 
 const SPINE = [['spine_01', 0.35], ['spine_02', 0.7], ['spine_03', 1]];
 const FINGERS = ['index', 'middle', 'ring', 'pinky'];
-const FACE = { aim: 'stern', aimSelf: 'fear', flinch: 'wince', hurt: 'wince', fall: 'blink', laugh: 'smile', win: 'smile', greet: 'smile', heal: 'smile' };
+const FACE = { scared: 'fear', aim: 'stern', aimSelf: 'fear', flinch: 'wince', hurt: 'wince', fall: 'blink', laugh: 'smile', win: 'smile', greet: 'smile', heal: 'smile' };
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 /**

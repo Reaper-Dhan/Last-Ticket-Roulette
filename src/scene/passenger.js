@@ -247,6 +247,7 @@ function realPassenger(THREE, v) {
     waistY: size.waist, shoulder: size.shoulder, L1: size.L1, L2: size.L2, hand: 1, neck: [0, size.neck[1] - size.waist, size.neck[2]], posture,
     rest: [posture.rest, 0.79, 0.4], reachAt: [-0.08, 0.82, 0.55], aimAt: [0, 1.1, 1.6], aimGrip: [-0.1, size.shoulder[1] - 0.09, 0.2],
     real: true, falls: ['forward', 'back', 'forward', 'side', 'side', 'forward', 'back', 'forward'][v], selfGap: 0.11, selfGrip, selfPoint: [0, 0.03, 0.11], selfHeadP: -0.1,
+    fright: v,
   };
   const rig = createRig(THREE, cfg, parts);
   const headAnchor = new THREE.Object3D(), handAnchor = new THREE.Object3D();
@@ -262,7 +263,7 @@ function realPassenger(THREE, v) {
     if (rig.current() !== 'fall') lean += (MOOD[mood] - lean) * Math.min(1, dt * 4);
     Object.assign(pose, rig.pose);
     pose.headP += lean;
-    body.apply(pose, taps, time, dt, rig.current());
+    body.apply(pose, taps, time, dt, rig.fear > 0.3 ? 'scared' : rig.current());
     parts.head.userData.selfPoint.copy(body.muzzleAt ?? body.chin);
     handAnchor.position.copy(body.gun.position);
     handAnchor.quaternion.copy(body.gun.quaternion);
@@ -273,6 +274,7 @@ function realPassenger(THREE, v) {
     group, update, headAnchor, handAnchor,
     play(name) { return rig.play(name); },
     setMood(m) { if (m in MOOD) mood = m; },
+    setFear: rig.setFear,
   };
 }
 
@@ -433,7 +435,7 @@ export function createPassenger(THREE, { variant = 0 } = {}) {
     waistY: L.waistY, shoulder: L.shoulder, L1: 0.33, L2: 0.32, hand: armCfg.s, neck: L.neck, posture: L.posture,
     rest: [L.posture.rest, 0.79, 0.42], reachAt: [-0.08, 0.82, 0.55], aimAt: [0, 1.1, 1.6], aimGrip: [-0.1, 0.99, 0.3],
     // the barrel comes up from below to just under the chin
-    selfGrip: [-0.14, 0.8, 0.54], selfPoint: [0, 0.03, 0.11], selfHeadP: -0.12,
+    selfGrip: [-0.14, 0.8, 0.54], selfPoint: [0, 0.03, 0.11], selfHeadP: -0.12, fright: v,
   }, { group, torso, chest, head, armL, armR });
 
   // setMood leans the body language a little: no lamp to do the talking
@@ -450,5 +452,6 @@ export function createPassenger(THREE, { variant = 0 } = {}) {
     group, update, headAnchor, handAnchor,
     play(name) { return rig.play(name); },
     setMood(m) { if (m in MOOD) mood = m; },
+    setFear: rig.setFear,
   };
 }
