@@ -4,6 +4,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { createWorld } from './world.js';
 import { createFx, createTweens } from './fx.js';
 import { createDirector } from './director.js';
+import { themeOf } from '../themes.js';
 
 const VERT = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }';
 
@@ -12,8 +13,9 @@ const finishUniforms = () => ({
   tScene: { value: null }, tBloom: { value: null }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 },
   uTime: { value: 0 }, uHush: { value: 0 }, uTint: { value: new THREE.Color() }, uTintA: { value: 0 },
   uFlash: { value: 0 }, uDrain: { value: 0 }, uBlood: { value: 0 }, uAspect: { value: 1 }, uSeed: { value: 0 },
+  uCool: { value: new THREE.Vector3(1, 1, 1) }, uWarm: { value: new THREE.Vector3(1, 1, 1) },
 });
-const FINISH = `uniform sampler2D tScene, tBloom; uniform vec2 uTexel; uniform float uSharp,uTime,uHush,uTintA,uFlash,uDrain,uBlood,uAspect,uSeed; uniform vec3 uTint; varying vec2 vUv;
+const FINISH = `uniform sampler2D tScene, tBloom; uniform vec2 uTexel; uniform float uSharp,uTime,uHush,uTintA,uFlash,uDrain,uBlood,uAspect,uSeed; uniform vec3 uTint, uCool, uWarm; varying vec2 vUv;
   vec3 aces(vec3 v){
     const mat3 I=mat3(.59719,.07600,.02840, .35458,.90834,.13383, .04823,.01566,.83777);
     const mat3 O=mat3(1.60475,-.10208,-.00327, -.53108,1.10813,-.07276, -.07367,-.00605,1.07602);
@@ -37,7 +39,7 @@ const FINISH = `uniform sampler2D tScene, tBloom; uniform vec2 uTexel; uniform f
     c*=1.-max(uHush-1.,0.)*.8;
     // cold shadows, warm highlights, a little more contrast
     float l=dot(c,vec3(.299,.587,.114));
-    c*=mix(vec3(.90,.97,1.12), vec3(1.05,1.,.93), smoothstep(.04,.45,l));
+    c*=mix(uCool, uWarm, smoothstep(.04,.45,l));
     c=mix(c, c*c*(3.-2.*c), .16);
     c=mix(c, vec3(dot(c,vec3(.299,.587,.114)))*vec3(.92,.98,1.06), uDrain*.6)*(1.-uDrain*.12);
     if(uBlood>.01){ // drops on the eye, thickest at the edges, running a little
@@ -141,7 +143,7 @@ function createPost(renderer, scene, camera) {
 }
 
 // A dim little room for brass and gun steel to reflect.
-function environment(renderer) {
+function environment(renderer, theme) {
   const env = new THREE.Scene();
   env.background = new THREE.Color(0x0d0c10);
   const card = (color, k, w, h, x, y, z) => {
@@ -152,9 +154,9 @@ function environment(renderer) {
   };
   card(0xffc070, 7, 0.9, 0.9, -1.2, 2.6, 0.4); // the lamp
   card(0xffa050, 1.2, 5, 1.6, 0, 3.4, 0);        // its bounce off the ceiling
-  for (const x of [-4, 4]) for (const z of [-3, -1, 1, 3]) card(0x9fc0e0, x > 0 ? 2.2 : 1.3, 1.3, 1.5, x, 0.7, z); // moonlit windows
-  for (const x of [-3.6, 3.6]) for (const z of [-2, 2]) card(0xff3a28, 5, 0.25, 0.25, x, 1.6, z); // emergency lamps
-  card(0xd8382b, 1.2, 3, 0.8, 0, 1, -5);
+  for (const x of [-4, 4]) for (const z of [-3, -1, 1, 3]) card(theme.envWindow, x > 0 ? 2.2 : 1.3, 1.3, 1.5, x, 0.7, z); // moonlit windows
+  for (const x of [-3.6, 3.6]) for (const z of [-2, 2]) card(theme.view === 'winter' ? 0xff3a28 : theme.sconce, 5, 0.25, 0.25, x, 1.6, z); // emergency lamps
+  card(theme.accent, 1.2, 3, 0.8, 0, 1, -5);
   card(0x6a4a36, 0.9, 7, 3, 0, 0.5, 5);
   card(0x3a2018, 0.6, 8, 8, 0, -3, 0);
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -164,9 +166,13 @@ function environment(renderer) {
   return target;
 }
 
-export async function createScene(canvas, { onPick, onHover, onCue, onFrame, quality = 'high' } = {}) {
+/** `from` is the scene this one takes over from: same canvas, same quality. It stays on screen until the first
+ *  frame here is drawn, and nearly every shader is shared, so a change of theme is quick. */
+export async function createScene(canvas, { onPick, onHover, onCue, onFrame, quality = 'high', theme: themeId = 'winter', from = null } = {}) {
+  const theme = themeOf(themeId);
   const high = quality !== 'low';
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !high, // the HDR target does its own MSAA
+  from?.halt();
+  const renderer = from?.renderer ?? new THREE.WebGLRenderer({ canvas, antialias: !high, // the HDR target does its own MSAA
      powerPreference: 'high-performance' });
   // reading every shader's log back holds the page up for half a second; add ?shaders when writing one
   renderer.debug.checkShaderErrors = /[?&]shaders\b/.test(location.search);
@@ -186,15 +192,17 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 40);
-  const env = environment(renderer);
+  const env = environment(renderer, theme);
   scene.environment = env.texture;
   scene.environmentIntensity = 0.55;
   const tweens = createTweens();
-  const fx = createFx(scene, tweens);
-  const world = createWorld({ scene, quality: high ? 'high' : 'low', glowMap: fx.glow });
+  const fx = createFx(scene, tweens, theme.shaken);
+  const world = createWorld({ scene, quality: high ? 'high' : 'low', glowMap: fx.glow, theme });
 
   const post = high ? createPost(renderer, scene, camera) : null;
   const finish = post ? { uniforms: post.uniforms } : null;
+  finish?.uniforms.uCool.value.set(...theme.cool);
+  finish?.uniforms.uWarm.value.set(...theme.warm);
 
   // ---------- camera ----------
   let mode = 'title', reduced = false, portrait = 0;
@@ -424,6 +432,7 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
       finish.uniforms.uDrain.value += ((watching && mode === 'play' ? 1 : 0) - finish.uniforms.uDrain.value) * Math.min(1, dt * 1.5);
       timeGpu(() => post.render());
     } else { renderer.info.reset(); renderer.render(scene, camera); }
+    if (from) { from.release(); from = null; }
   }
   const start = () => { if (!raf && !disposed) { last = performance.now(); raf = requestAnimationFrame(frame); } };
   const stop = () => { cancelAnimationFrame(raf); raf = 0; };
@@ -478,7 +487,39 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
   resize();
   if (!document.hidden) start();
 
+  /** Stops the scene but leaves everything on the GPU. */
+  function halt() {
+    disposed = true;
+    stop();
+    clearInterval(hiddenPump);
+    tweens.cancelAll();
+    observer.disconnect();
+    document.removeEventListener('visibilitychange', onVisibility);
+    for (const [name, fn] of Object.entries(listeners)) canvas.removeEventListener(name, fn);
+  }
+  /** Frees what only this scene used. The people are kept: every scene seats the same ones. */
+  function release() {
+    from?.release(); // replaced before its own first frame
+    from = null;
+    fx.dispose();
+    const mats = new Set();
+    scene.traverse((o) => {
+      if (!o.geometry?.userData.shared) o.geometry?.dispose();
+      for (const m of [o.material].flat()) if (m && !m.userData.shared) mats.add(m);
+      if (o.isInstancedMesh) o.dispose();
+      o.skeleton?.dispose();
+      o.shadow?.dispose?.();
+    });
+    for (const m of mats) {
+      for (const v of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u?.value)]) if (v?.isTexture) v.dispose();
+      m.dispose();
+    }
+    post?.dispose();
+    env.dispose();
+  }
+
   return {
+    renderer, halt, release,
     cues: true, // onCue('aim' | 'fire') is called, so the UI need not guess the timing
     setSeats(seats) {
       crowd = seats?.mode === 'last' ? seats.seats?.length ?? 4 : 0;
@@ -504,27 +545,10 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
     setReducedMotion(b) { reduced = !!b; director.setReducedMotion(reduced); },
     resize,
     dispose() {
-      disposed = true;
-      stop();
-      clearInterval(hiddenPump);
-      tweens.cancelAll();
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
-      for (const [name, fn] of Object.entries(listeners)) canvas.removeEventListener(name, fn);
-      fx.dispose();
-      const mats = new Set();
-      scene.traverse((o) => {
-        o.geometry?.dispose();
-        for (const m of [o.material].flat()) if (m) mats.add(m);
-        o.shadow?.map?.dispose();
-      });
-      for (const m of mats) {
-        for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
-        m.dispose();
-      }
-      post?.dispose();
-      env.dispose();
+      halt();
+      release();
       renderer.dispose();
+      renderer.forceContextLoss(); // browsers allow only about 16 contexts
     },
     // for tooling: screen position of a pick target
     debug: {

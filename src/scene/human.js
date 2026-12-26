@@ -41,6 +41,7 @@ function prepare(scene, stain) {
     if (!o.isMesh) return;
     o.frustumCulled = false; // the bounds are those of the standing pose
     const m = o.material;
+    m.userData.shared = o.geometry.userData.shared = true; // outlives any one scene
     m.side = /_skin$|_eyes$|helmet/.test(m.name) ? 0 : 2;
     // the carriage is dark: faces and cloth are lifted to read in it
     const skin = /_skin$/.test(m.name);

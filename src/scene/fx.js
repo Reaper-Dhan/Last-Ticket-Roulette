@@ -83,7 +83,7 @@ export function drawMark(g, kind, s) {
 
 export const KIND_COLOR = { live: 0xd8382b, blank: 0xb8cbd6, unknown: 0xe6a23a };
 
-export function createFx(scene, tweens) {
+export function createFx(scene, tweens, shaken = 0xdbe8f4) {
   const root = new THREE.Group();
   root.name = 'fx';
   scene.add(root);
@@ -229,13 +229,13 @@ export function createFx(scene, tweens) {
     }, ease.linear).then(() => parts.forEach(({ p }) => drop(p)));
   }
 
-  // The blow shakes loose the snow the passengers brought in with them.
+  // The blow shakes loose the snow (or sand, or spray) the passengers brought in with them.
   function gust(pos, { n = 34, dur = 1.3 } = {}) {
     const items = Array.from({ length: n }, () => {
-      const s = temp(sprite(glow, 0xdbe8f4, 0.012 + Math.random() * 0.02));
+      const s = temp(sprite(glow, shaken, 0.012 + Math.random() * 0.02));
       return { s, v: new THREE.Vector3(rnd(0.5), Math.random() * 0.35, rnd(0.35)), phase: Math.random() * 6 };
     });
-    smoke(pos, { color: 0xdfe8f0, n: 6, dur, size: 0.2, spread: 0.3, rise: 0.12, alpha: 0.22 });
+    smoke(pos, { color: shaken, n: 6, dur, size: 0.2, spread: 0.3, rise: 0.12, alpha: 0.22 });
     return tweens.run(dur, (_, k) => {
       const t = k * dur;
       for (const it of items) {

@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { createSolid } from './solid.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture } from './fx.js';
+import { windowMaterial } from './windows.js';
+import { themeOf } from '../themes.js';
 
 export const TABLE_Y = 0.76;
 export const TABLE_W = 1.34;
@@ -11,9 +13,6 @@ export const TABLE_D = 1.26;
 const HALF = 1.75;        // saloon half width
 const NARROW = 0.56;      // corridor half width
 const FRONT = 3.6, BULK = -4.5, DOOR = -9.2;
-
-const FOG = new THREE.Color(0x0b0c11);
-const DAWN_FOG = new THREE.Color(0x8b8590);
 
 function rng(seed) {
   return () => {
@@ -24,90 +23,14 @@ function rng(seed) {
   };
 }
 
-const NOISE = `
-float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
-float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
-float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<3;i++){ s+=a*vn(p); p*=2.07; a*=.5; } return s; }
-`;
-
-// Everything seen through a window: blizzard by night, a snowy platform at first light.
-function windowMaterial(uniforms) {
-  return new THREE.ShaderMaterial({
-    fog: false, uniforms,
-    vertexShader: `varying vec2 vUv; varying vec3 vW;
-      void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-    fragmentShader: `${NOISE}
-      uniform float uTime,uDawn,uTravel,uSweep,uSweepA,uOut; uniform sampler2D uFrost; varying vec2 vUv; varying vec3 vW;
-      float snow(vec2 p, float sc, float speed, float len){
-        p*=sc; p.x+=uTravel*speed*sc; p.y+=p.x*.12+uTime*.25*sc;
-        vec2 id=floor(vec2(p.x/len,p.y)); vec2 f=fract(vec2(p.x/len,p.y))-.5;
-        float r=h21(id);
-        f.y+=(h21(id+3.)-.5)*.6;
-        return step(.72,r)*smoothstep(.13,.0,abs(f.y))*smoothstep(.5,.05,abs(f.x));
-      }
-      void main(){
-        float along=vW.z+abs(vW.x)*.0; float h=vW.y;
-        vec2 p=vec2(along,h);
-        vec3 night=mix(vec3(.010,.016,.028), vec3(.035,.055,.085), smoothstep(1.0,2.0,h));
-        night+=vec3(.012,.018,.026)*fbm(vec2((along+uTravel*1.4)*1.3, h*2.));
-        float speed=1.-uDawn;
-        float side=sign(vW.x);
-        // moon, far hills, near pines: each slides past at its own pace
-        float moon=length(vec2((fract(along*.11+side*.2)-.5)*9., h-1.82));
-        night+=vec3(.55,.66,.8)*(smoothstep(.09,.07,moon)*.7+exp(-moon*4.)*.3)*step(0.,side);
-        float far=1.36+fbm(vec2(along*.7+uTravel*.12,side*3.))*.34;
-        night=mix(night, vec3(.020,.032,.052)+vec3(.05,.07,.10)*smoothstep(far-.07,far,h), step(h,far));
-        float tx=along*2.3+uTravel*.9; float ti=floor(tx);
-        float tall=1.14+h21(vec2(ti,side))*.3*step(.35,h21(vec2(ti,5.)));
-        float tree=smoothstep(.0,.03,(tall-h)*.55-abs(fract(tx)-.5)*(.55+.2*fract(h*17.)));
-        night=mix(night, vec3(.005,.009,.015), tree*step(1.,h));
-        float drift=1.14+fbm(vec2(along*1.6+uTravel*2.2,1.))*.1;
-        night=mix(night, vec3(.075,.105,.15)*(.8+.3*vn(p*6.+vec2(uTravel*8.,0.))), step(h,drift));
-        float s=snow(p,13.,1.0,1.+speed*5.)*.55+snow(p+7.,23.,.7,1.+speed*4.)*.3+snow(p+3.,7.,1.6,1.+speed*6.)*.35;
-        night+=vec3(.5,.62,.72)*s*(.55+uSweepA*exp(-abs(along-uSweep)*.9)*2.2);
-        night+=vec3(.95,.62,.3)*uSweepA*exp(-abs(along-uSweep)*2.6)*.55;
-        // first light: snow country and the long viaduct
-        vec3 day=mix(vec3(.82,.48,.34), vec3(.22,.30,.52), smoothstep(1.25,2.0,h));
-        float peaks=1.52+fbm(vec2(along*.8,2.))*.34;
-        day=mix(day, mix(vec3(.45,.45,.62),vec3(.78,.62,.66),smoothstep(peaks-.12,peaks,h)), step(h,peaks));
-        float deck=1.55+along*.008;
-        float arch=abs(fract(along*3.4)-.5)/3.4;
-        float hole=step(length(vec2(arch, max(h-(deck-.19),0.))),.108)*step(h,deck-.05);
-        float bridge=step(h,deck)*(1.-hole)*step(1.12,h);
-        day=mix(day, vec3(.045,.026,.040)+vec3(.05,.028,.018)*vn(p*40.), bridge);
-        day=mix(day, vec3(.012,.008,.012), bridge*step(abs(h-(deck-.052)),.007));
-        day=mix(day, vec3(.86,.80,.90), step(h,deck+.014)*step(deck,h));
-        day=mix(day, vec3(.04,.025,.035), step(abs(fract(along*7.)-.5),.04)*step(deck,h)*step(h,deck+.05));
-        float valley=1.14+fbm(vec2(along*1.3,7.))*.08;
-        day=mix(day, vec3(.52,.57,.74)*(.85+.15*vn(p*9.)), step(h,valley));
-        vec2 fl=p*16.+vec2(sin(uTime*.6+p.y*3.)*.6, uTime*2.2);
-        day+=vec3(.6)*step(.9,h21(floor(fl)))*smoothstep(.3,.05,length(fract(fl)-.5));
-        vec3 col=mix(night,day,uDawn);
-        // frost: ferns from the corners, a different crop on every pane
-        float pane=floor((vW.z+.65)/1.3);
-        vec2 fu=vUv; if(h21(vec2(pane,side))>.5) fu.x=1.-fu.x;
-        float f=texture2D(uFrost,fu).r;
-        vec3 ice=mix(vec3(.16,.24,.32), vec3(.86,.8,.85), uDawn)*(.65+.55*vn(p*90.));
-        ice+=vec3(.5,.34,.16)*uSweepA*exp(-abs(along-uSweep)*1.5);
-        col=mix(col, ice, smoothstep(.03,.9,f)*.93);
-        col+=vec3(.6,.75,.9)*step(.985,h21(floor(p*160.)))*f*.5;
-        col*=1.-uOut*.5;
-        gl_FragColor=vec4(col,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-}
-
 // ---------- textures ----------
-function woodTexture(seed, base, dark) {
+function woodTexture(seed, [base, dark], light) {
   const R = rng(seed);
   return canvasTexture(512, 512, (g, w, h) => {
     g.fillStyle = base; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 150; i++) {
       const x = R() * w, amp = 4 + R() * 14, ph = R() * 6, f = 0.006 + R() * 0.012;
-      g.strokeStyle = R() < 0.62 ? `rgba(${dark},${0.12 + R() * 0.3})` : `rgba(190,130,80,${0.03 + R() * 0.09})`;
+      g.strokeStyle = R() < 0.62 ? `rgba(${dark},${0.12 + R() * 0.3})` : `rgba(${light},${0.03 + R() * 0.09})`;
       g.lineWidth = 0.6 + R() * 2.6;
       g.beginPath();
       for (let y = 0; y <= h; y += 16) g.lineTo(x + Math.sin(y * f + ph) * amp, y);
@@ -116,13 +39,13 @@ function woodTexture(seed, base, dark) {
   });
 }
 
-function panelTexture() {
+function panelTexture({ panel, grain, bevel }) {
   const R = rng(4);
   return canvasTexture(512, 512, (g, w, h) => {
-    g.drawImage(woodTexture(2, '#3a2418', '14,7,4').image, 0, 0);
+    g.drawImage(woodTexture(2, panel, grain).image, 0, 0);
     // two raised panels per tile with a lit top edge and a shadowed foot
     for (const x of [28, 284]) {
-      for (const [inset, lit, shade] of [[0, 'rgba(0,0,0,0.6)', 'rgba(205,150,95,0.35)'], [22, 'rgba(205,150,95,0.3)', 'rgba(0,0,0,0.55)']]) {
+      for (const [inset, lit, shade] of [[0, 'rgba(0,0,0,0.6)', `rgba(${bevel},0.35)`], [22, `rgba(${bevel},0.3)`, 'rgba(0,0,0,0.55)']]) {
         const y = 56 + inset, x0 = x + inset, pw = 200 - inset * 2, ph = 400 - inset * 2;
         g.lineWidth = 7;
         g.strokeStyle = lit; g.beginPath(); g.moveTo(x0, y + ph); g.lineTo(x0, y); g.lineTo(x0 + pw, y); g.stroke();
@@ -133,17 +56,26 @@ function panelTexture() {
   });
 }
 
-function carpetTexture() {
+function carpetTexture([base, line]) {
   const R = rng(6);
   return canvasTexture(256, 256, (g, w, h) => {
-    g.fillStyle = '#33141a'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = 'rgba(185,138,62,0.34)'; g.lineWidth = 3;
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    g.strokeStyle = `rgba(${line},0.34)`; g.lineWidth = 3;
     for (let y = -64; y < h + 64; y += 64) for (let x = 0; x <= w; x += 64) {
       const ox = (y / 64) % 2 ? 32 : 0;
       g.beginPath(); g.moveTo(x + ox, y - 22); g.lineTo(x + ox + 20, y); g.lineTo(x + ox, y + 22); g.lineTo(x + ox - 20, y); g.closePath(); g.stroke();
     }
     for (let i = 0; i < 5000; i++) { g.fillStyle = R() < 0.5 ? 'rgba(0,0,0,0.35)' : 'rgba(210,170,150,0.08)'; g.fillRect(R() * w, R() * h, 2, 2); }
   });
+}
+
+// Relief is the same in every theme and slow to work out, so each drawing is kept for the next scene.
+const reliefs = new Map();
+function relief(key, make) {
+  if (!reliefs.has(key)) reliefs.set(key, make().image);
+  const t = new THREE.CanvasTexture(reliefs.get(key));
+  t.anisotropy = 4;
+  return t;
 }
 
 // A tangent-space normal map from a painted height canvas (white = raised).
@@ -433,7 +365,7 @@ function buildStory(mats) {
   return group;
 }
 
-function buildCar(uniforms, mats) {
+function buildCar(uniforms, mats, theme) {
   const group = new THREE.Group();
   const b = builder();
   const { panel, walnut, brass, leather, iron, carpet, ceiling, curtain, black } = mats;
@@ -573,15 +505,15 @@ function buildCar(uniforms, mats) {
 
   const win = mergeGeometries(windows);
   windows.forEach((g) => g.dispose());
-  group.add(new THREE.Mesh(win, windowMaterial(uniforms)));
-  const doorWin = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.42), new THREE.MeshBasicMaterial({ color: 0x5c7890 }));
+  group.add(new THREE.Mesh(win, windowMaterial(uniforms, theme.view)));
+  const doorWin = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.42), new THREE.MeshBasicMaterial({ color: theme.doorWin }));
   doorWin.position.set(0, 1.55, DOOR + 0.005);
   group.add(doorWin);
   return { group, doorWin };
 }
 
 // The player's table: walnut rim, dark leather inlay, brass edge, iron legs.
-function buildTable(mats) {
+function buildTable(mats, [cloth, worn, line]) {
   const group = new THREE.Group();
   const rounded = (w, d, r) => {
     const s = new THREE.Shape();
@@ -603,9 +535,9 @@ function buildTable(mats) {
   };
   const R = rng(8);
   const felt = canvasTexture(512, 512, (g, w, h) => {
-    g.fillStyle = '#26302a'; g.fillRect(0, 0, w, h);
+    g.fillStyle = cloth; g.fillRect(0, 0, w, h);
     // worn thin where hands and the gun have rested
-    mottle(g, w, h, 61, 60, 20, 90, '150,130,100', '8,10,8', 0.3);
+    mottle(g, w, h, 61, 60, 20, 90, worn, '8,10,8', 0.3);
     for (let i = 0; i < 9000; i++) {
       g.fillStyle = R() < 0.5 ? `rgba(0,0,0,${R() * 0.25})` : `rgba(220,190,150,${R() * 0.07})`;
       g.beginPath(); g.arc(R() * w, R() * h, R() * 2.4, 0, 7); g.fill();
@@ -616,17 +548,17 @@ function buildTable(mats) {
       const x = R() * w, y = R() * h, a = R() * 7, l = 8 + R() * 60;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
     }
-    g.strokeStyle = 'rgba(185,138,62,0.5)'; g.lineWidth = 3;
+    g.strokeStyle = `rgba(${line},0.5)`; g.lineWidth = 3;
     g.strokeRect(22, 22, w - 44, h - 44);
     g.lineWidth = 1.5; g.strokeRect(34, 34, w - 68, h - 68);
     for (const [x, y] of [[22, 22], [w - 22, 22], [22, h - 22], [w - 22, h - 22]]) {
-      g.fillStyle = '#26302a'; g.beginPath(); g.arc(x, y, 14, 0, 7); g.fill();
+      g.fillStyle = cloth; g.beginPath(); g.arc(x, y, 14, 0, 7); g.fill();
       g.beginPath(); g.arc(x, y, 14, 0, 7); g.stroke();
     }
   });
   slab(TABLE_W, TABLE_D, 0.09, 0.05, TABLE_Y - 0.004, mats.walnutSheen).castShadow = true;
   slab(TABLE_W + 0.014, TABLE_D + 0.014, 0.095, 0.012, TABLE_Y - 0.022, mats.brass);
-  const inlay = new THREE.Mesh(new THREE.PlaneGeometry(TABLE_W - 0.1, TABLE_D - 0.1), new THREE.MeshStandardMaterial({ map: felt, normalMap: normalFrom(grainCanvas(62, 256, 7000, 1.6, 0.5), 0.6), roughness: 0.9 }));
+  const inlay = new THREE.Mesh(new THREE.PlaneGeometry(TABLE_W - 0.1, TABLE_D - 0.1), new THREE.MeshStandardMaterial({ map: felt, normalMap: relief('felt', () => normalFrom(grainCanvas(62, 256, 7000, 1.6, 0.5), 0.6)), roughness: 0.9 }));
   inlay.rotation.x = -Math.PI / 2;
   inlay.position.y = TABLE_Y;
   inlay.receiveShadow = true;
@@ -650,38 +582,38 @@ function buildTable(mats) {
   return group;
 }
 
-function buildLamp(mats, glowMap) {
+function buildLamp(mats, glowMap, theme) {
   const pivot = new THREE.Group();
   const drop = new THREE.Group(); // hangs below the pivot
   pivot.add(drop);
   const len = 1.0;
-  const shadeMat = new THREE.MeshStandardMaterial({ color: 0x1c2b24, metalness: 0.6, roughness: 0.4, side: THREE.DoubleSide });
+  const shadeMat = new THREE.MeshStandardMaterial({ color: theme.shade, metalness: 0.6, roughness: 0.4, side: THREE.DoubleSide });
   const profile = [[0.035, 0.085], [0.07, 0.07], [0.15, -0.005], [0.19, -0.05]].map(([x, y]) => new THREE.Vector2(x, y));
   const shade = new THREE.Mesh(new THREE.LatheGeometry(profile, 24), shadeMat);
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.008, 8, 32), mats.brass);
   rim.rotation.x = Math.PI / 2; rim.position.y = -0.05;
-  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.09, 24, 1, true), new THREE.MeshBasicMaterial({ color: 0xe6a23a, side: THREE.BackSide }));
+  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.09, 24, 1, true), new THREE.MeshBasicMaterial({ color: theme.inner, side: THREE.BackSide }));
   inner.position.y = 0.0;
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 10), new THREE.MeshBasicMaterial({ color: 0xffe6b8 }));
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 10), new THREE.MeshBasicMaterial({ color: theme.bulb }));
   bulb.position.y = -0.035;
   const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.04, 0.05, 12), mats.brass);
   cap.position.y = 0.1;
   const body = new THREE.Group();
   body.add(shade, rim, inner, bulb, cap);
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: 0xe6a23a, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: theme.inner, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
   halo.scale.setScalar(0.7); halo.position.y = -0.05;
   body.add(halo);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.56, 0.95, 32, 1, true), new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uA: { value: 1 }, uTime: { value: 0 } },
+    uniforms: { uA: { value: 1 }, uTime: { value: 0 }, uLight: { value: V(...theme.beam) } },
     vertexShader: `varying vec3 vN, vV; varying vec3 vP;
       void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); vN=normalize(normalMatrix*normal); vV=-mv.xyz; vP=position; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: `uniform float uA,uTime; varying vec3 vN, vV; varying vec3 vP;
+    fragmentShader: `uniform float uA,uTime; uniform vec3 uLight; varying vec3 vN, vV; varying vec3 vP;
       void main(){
         float soft=pow(abs(dot(normalize(vN),normalize(vV))),2.2);
         float t=vP.y/.95+.5;
         float motes=.82+.18*sin(atan(vP.x,vP.z)*9.+sin(vP.y*7.-uTime*.5)*2.);
-        gl_FragColor=vec4(vec3(1.,.66,.3), soft*motes*smoothstep(0.,.5,t)*(.04+.1*t)*uA);
+        gl_FragColor=vec4(uLight, soft*motes*smoothstep(0.,.5,t)*(.04+.1*t)*uA);
       }`,
   }));
   beam.position.y = -0.52;
@@ -699,7 +631,7 @@ function buildLamp(mats, glowMap) {
 }
 
 // Dust turning in the lamplight and a low cold haze.
-function buildDust(uniforms, glowMap) {
+function buildDust(uniforms, glowMap, theme) {
   const R = rng(21);
   const n = 260;
   const pos = new Float32Array(n * 3), seed = new Float32Array(n);
@@ -712,51 +644,52 @@ function buildDust(uniforms, glowMap) {
   g.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime: uniforms.uTime, uMap: { value: glowMap }, uScale: { value: 800 }, uA: { value: 1 }, uLamp: { value: V(0, 1.7, -0.3) } },
+    uniforms: { uTime: uniforms.uTime, uMap: { value: glowMap }, uScale: { value: 800 }, uA: { value: 1 }, uLamp: { value: V(0, 1.7, -0.3) }, uDust: { value: V(...theme.dust).multiplyScalar(theme.dustGlow) } },
     vertexShader: `uniform float uTime,uScale; uniform vec3 uLamp; attribute float seed; varying float vA;
       void main(){ vec3 p=position; float t=uTime*(.05+seed*.08)+seed*40.;
         p+=vec3(sin(t*1.3)*.16, sin(t*1.9+seed*5.)*.1, cos(t)*.13);
         vec3 d=p-vec3(uLamp.x,1.1,uLamp.z);
         vA=.07+.6*smoothstep(1.0,.1,length(d));
         vec4 mv=modelViewMatrix*vec4(p,1.); vA*=smoothstep(.35,.8,-mv.z);
-        gl_PointSize=(.004+seed*.007)*uScale/-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: `uniform sampler2D uMap; uniform float uA; varying float vA;
-      void main(){ float a=texture2D(uMap,gl_PointCoord).a; gl_FragColor=vec4(.75,.72,.68, a*vA*uA); }`,
+        gl_PointSize=(.004+seed*.007)*${theme.dustSize.toFixed(2)}*uScale/-mv.z; gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: `uniform sampler2D uMap; uniform float uA; uniform vec3 uDust; varying float vA;
+      void main(){ float a=texture2D(uMap,gl_PointCoord).a; gl_FragColor=vec4(uDust, a*vA*uA); }`,
   });
   const pts = new THREE.Points(g, mat);
   pts.frustumCulled = false;
   return pts;
 }
 
-export function createWorld({ scene, quality, glowMap }) {
+export function createWorld({ scene, quality, glowMap, theme = themeOf('winter') }) {
+  const FOG = new THREE.Color(theme.fog), DAWN_FOG = new THREE.Color(theme.dawnFog);
   const uniforms = {
     uTime: { value: 0 }, uDawn: { value: 0 }, uTravel: { value: 0 },
-    uSweep: { value: -9 }, uSweepA: { value: 0 }, uOut: { value: 0 }, uFrost: { value: frostTexture() },
+    uSweep: { value: -9 }, uSweepA: { value: 0 }, uOut: { value: 0 }, ...(theme.view === 'winter' ? { uFrost: { value: frostTexture() } } : {}),
   };
   const group = new THREE.Group();
   scene.add(group);
-  scene.fog = new THREE.FogExp2(FOG.clone(), 0.115);
+  scene.fog = new THREE.FogExp2(FOG.clone(), theme.density);
   scene.background = FOG.clone();
 
   const tiled = (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
   const std = (o) => new THREE.MeshStandardMaterial(o);
-  const nmap = (c, k, repeat = 1) => { const t = tiled(normalFrom(c, k)); t.repeat.setScalar(repeat); return t; };
-  const grain = nmap(panelRelief(), 3.2);
-  const hide = nmap(leatherRelief(), 3.4);
-  const pile = nmap(grainCanvas(41, 128, 2600, 2.6, 0.7), 2.2, 3);
-  const pits = nmap(grainCanvas(42, 128, 900, 4, 0.6), 1.6, 2);
+  const nmap = (key, paint, k, repeat = 1) => { const t = tiled(relief(key, () => normalFrom(paint(), k))); t.repeat.setScalar(repeat); return t; };
+  const grain = nmap('grain', panelRelief, 3.2);
+  const hide = nmap('hide', leatherRelief, 3.4);
+  const pile = nmap('pile', () => grainCanvas(41, 128, 2600, 2.6, 0.7), 2.2, 3);
+  const pits = nmap('pits', () => grainCanvas(42, 128, 900, 4, 0.6), 1.6, 2);
   const brassWear = tiled(tarnish(43, 150)), ironWear = tiled(tarnish(45, 190));
   const flat = (v) => new THREE.Vector2(v, v);
   const mats = {
-    panel: std({ map: tiled(panelTexture()), normalMap: grain, roughness: 0.42, metalness: 0.05, vertexColors: true }),
-    walnut: std({ map: tiled(woodTexture(5, '#3b2316', '12,6,3')), normalMap: pits, normalScale: flat(0.3), roughness: 0.34, vertexColors: true }),
-    walnutSheen: std({ map: tiled(woodTexture(7, '#4a2c1b', '18,8,4')), roughnessMap: brassWear, roughness: 0.4 }),
-    brass: std({ color: 0xc99a4c, metalness: 0.94, roughness: 0.46, roughnessMap: brassWear }),
-    leather: std({ color: 0x5a2222, roughness: 0.38, normalMap: hide, vertexColors: true }),
-    iron: std({ color: 0x2b3038, metalness: 0.8, roughness: 0.62, roughnessMap: ironWear, normalMap: pits, normalScale: flat(0.5) }),
-    carpet: std({ map: tiled(carpetTexture()), normalMap: pile, roughness: 0.95, vertexColors: true }),
-    ceiling: std({ color: 0x2a1e19, roughness: 0.7, side: THREE.DoubleSide, vertexColors: true }),
-    curtain: std({ color: 0x4a171c, roughness: 0.8, normalMap: pile, normalScale: flat(0.5), side: THREE.DoubleSide, vertexColors: true }),
+    panel: std({ map: tiled(panelTexture(theme)), normalMap: grain, roughness: 0.42, metalness: 0.05, vertexColors: true }),
+    walnut: std({ map: tiled(woodTexture(5, theme.walnut, theme.grain)), normalMap: pits, normalScale: flat(0.3), roughness: 0.34, vertexColors: true }),
+    walnutSheen: std({ map: tiled(woodTexture(7, theme.tabletop, theme.grain)), roughnessMap: brassWear, roughness: 0.4 }),
+    brass: std({ color: theme.brass, metalness: 0.94, roughness: 0.46, roughnessMap: brassWear }),
+    leather: std({ color: theme.leather, roughness: 0.38, normalMap: hide, vertexColors: true }),
+    iron: std({ color: theme.iron, metalness: 0.8, roughness: 0.62, roughnessMap: ironWear, normalMap: pits, normalScale: flat(0.5) }),
+    carpet: std({ map: tiled(carpetTexture(theme.carpet)), normalMap: pile, roughness: 0.95, vertexColors: true }),
+    ceiling: std({ color: theme.ceiling, roughness: 0.7, side: THREE.DoubleSide, vertexColors: true }),
+    curtain: std({ color: theme.curtain, roughness: 0.8, normalMap: pile, normalScale: flat(0.5), side: THREE.DoubleSide, vertexColors: true }),
     black: std({ color: 0x0c0d10, roughness: 1 }),
   };
   mats.curtain.onBeforeCompile = (sh) => {
@@ -767,22 +700,22 @@ export function createWorld({ scene, quality, glowMap }) {
       transformed.z += sin(uTime*1.1 + position.z*.5) * .014 * hang;`);
   };
 
-  const car = buildCar(uniforms, mats);
-  const table = buildTable(mats);
-  const lamp = buildLamp(mats, glowMap);
+  const car = buildCar(uniforms, mats, theme);
+  const table = buildTable(mats, theme.felt);
+  const lamp = buildLamp(mats, glowMap, theme);
   const LAMP_HOME = V(-0.66, 1.78, -0.55);
   lamp.group.position.set(LAMP_HOME.x, LAMP_HOME.y + lamp.len, LAMP_HOME.z);
-  const dust = buildDust(uniforms, glowMap);
+  const dust = buildDust(uniforms, glowMap, theme);
   group.add(car.group, table, lamp.group, dust, buildStory(mats));
 
-  // red emergency lamps, one per post; the lose screen puts them out one by one
+  // emergency lamps, one per post; the lose screen puts them out one by one
   const sconces = [];
   const glassGeo = new THREE.SphereGeometry(0.036, 10, 8);
   const addSconce = (x, y, z, size) => {
-    const mat = new THREE.MeshBasicMaterial({ color: 0xd8382b });
+    const mat = new THREE.MeshBasicMaterial({ color: theme.sconce });
     const m = new THREE.Mesh(glassGeo, mat);
     m.position.set(x, y, z);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: 0xd8382b, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: theme.sconce, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
     halo.scale.setScalar(size);
     m.add(halo);
     const cage = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.005, 6, 16), mats.brass);
@@ -797,8 +730,8 @@ export function createWorld({ scene, quality, glowMap }) {
   sconces.sort((a, b) => a.z - b.z);
 
   // five lights, one of them casting shadows
-  const hemi = new THREE.HemisphereLight(0x7f9fc6, 0x2a1510, 0.55);
-  const key = new THREE.SpotLight(0xffb660, 10, 6, 0.98, 0.72, 1.25);
+  const hemi = new THREE.HemisphereLight(...theme.hemi);
+  const key = new THREE.SpotLight(theme.key, 10, 6, 0.98, 0.72, 1.25);
   if (quality === 'high') {
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -808,9 +741,9 @@ export function createWorld({ scene, quality, glowMap }) {
     key.shadow.camera.near = 0.25;
     key.shadow.camera.far = 4.5;
   }
-  const red = new THREE.PointLight(0xd8382b, 7, 8, 1.4);
+  const red = new THREE.PointLight(theme.accent, theme.accentPower, 8, 1.4);
   red.position.set(0.25, 2.1, -3.4);
-  const rim = new THREE.DirectionalLight(0x9fc2ea, 1.7);
+  const rim = new THREE.DirectionalLight(theme.rim, 1.7);
   rim.position.set(1.8, 2.0, -2.4);
   rim.target.position.set(0, 1.1, -0.6);
   // trackside lights sweeping through; also lends itself to muzzle flashes
@@ -877,23 +810,23 @@ export function createWorld({ scene, quality, glowMap }) {
         const on = mood.lose * (n + 3) > i + 0.5 ? 0 : 1;
         s.on = on;
         const v = on * (0.88 + 0.12 * Math.sin(t * 2.3 + i)) * (1 - mood.dawn * 0.5);
-        s.mat.color.setHex(0xd8382b).multiplyScalar(0.08 + v * 0.92);
+        s.mat.color.setHex(theme.sconce).multiplyScalar(0.08 + v * 0.92);
         s.halo.material.opacity = 0.55 * v;
       });
       const main = 1 - THREE.MathUtils.smoothstep(mood.lose, 0.72, 0.98);
       const flicker = reduced ? 1 : 1 + Math.sin(t * 13.1) * 0.012 + Math.sin(t * 7.3) * 0.016;
       const dim = main * (1 - mood.hush * 0.38) * flicker;
       key.intensity = 10 * dim * (1 - mood.dawn * 0.45);
-      lamp.bulb.material.color.setHex(0xffe6b8).multiplyScalar(0.05 + main * 0.95);
-      lamp.inner.material.color.setHex(0xe6a23a).multiplyScalar(0.05 + main * 0.95);
+      lamp.bulb.material.color.setHex(theme.bulb).multiplyScalar(0.05 + main * 0.95);
+      lamp.inner.material.color.setHex(theme.inner).multiplyScalar(0.05 + main * 0.95);
       lamp.halo.material.opacity = 0.4 * dim;
       lamp.beam.material.uniforms.uA.value = dim * (1 - mood.dawn * 0.8);
       lamp.beam.material.uniforms.uTime.value = t;
-      red.intensity = 7 * (1 - mood.lose * 0.9) * (1 + mood.hush * 0.25) * (1 - mood.dawn * 0.85) * (reduced ? 1 : 0.92 + 0.08 * Math.sin(t * 2.3));
-      hemi.intensity = 0.55 * (1 - mood.lose * 0.82) * (1 - mood.hush * 0.3) + mood.dawn * 1.9;
-      hemi.color.setHex(0x7f9fc6).lerp(tmpColor.setHex(0xffd9c0), mood.dawn);
+      red.intensity = theme.accentPower * (1 - mood.lose * 0.9) * (1 + mood.hush * 0.25) * (1 - mood.dawn * 0.85) * (reduced ? 1 : 0.92 + 0.08 * Math.sin(t * 2.3));
+      hemi.intensity = theme.hemi[2] * (1 - mood.lose * 0.82) * (1 - mood.hush * 0.3) + mood.dawn * 1.9;
+      hemi.color.setHex(theme.hemi[0]).lerp(tmpColor.setHex(theme.dawnHemi), mood.dawn);
       rim.intensity = 1.7 * (1 - mood.lose * 0.7) + mood.dawn * 1.4;
-      rim.color.setHex(0x9fc2ea).lerp(tmpColor.setHex(0xffb98a), mood.dawn);
+      rim.color.setHex(theme.rim).lerp(tmpColor.setHex(theme.dawnRim), mood.dawn);
 
       // a trackside light every so often, sliding the length of the car
       if (t > nextSweep && speed > 0.5) {
@@ -912,15 +845,15 @@ export function createWorld({ scene, quality, glowMap }) {
         sweep.intensity = flashPower * Math.exp(-f * 11);
       } else {
         sweep.position.set(sweepSide * 1.35, 1.6, -7 + a * 10);
-        sweep.color.setHex(0xffd9a0);
+        sweep.color.setHex(theme.sweep);
         sweep.intensity = passing * 6;
       }
 
       fogNight.copy(FOG).multiplyScalar(1 - mood.lose * 0.6);
       scene.fog.color.copy(fogNight).lerp(DAWN_FOG, mood.dawn * 0.6);
       scene.background.copy(scene.fog.color);
-      scene.fog.density = 0.115 + mood.lose * 0.08 - mood.dawn * 0.05;
-      car.doorWin.material.color.setHex(0x5c7890).multiplyScalar(1 - mood.lose * 0.85).lerp(tmpColor.setHex(0xffd9b8), mood.dawn);
+      scene.fog.density = theme.density + mood.lose * 0.08 - mood.dawn * 0.05;
+      car.doorWin.material.color.setHex(theme.doorWin).multiplyScalar(1 - mood.lose * 0.85).lerp(tmpColor.setHex(theme.dawnDoor), mood.dawn);
       dust.material.uniforms.uA.value = (1 - mood.lose * 0.8) * (1 - mood.dawn * 0.5);
     },
   };
