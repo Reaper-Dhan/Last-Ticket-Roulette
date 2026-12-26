@@ -202,7 +202,7 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
   const cur = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
   const shake = { amount: 0 };
   let push = 0, snap = true, titleStart = performance.now();
-  let flashAt = -1e9, screenFlash = 0, watching = false, crowd = false;
+  let flashAt = -1e9, screenFlash = 0, watching = false, crowd = 0;
   let turnTo = null, turnK = 0, outside = null;
   const rig = {
     shake(s) { shake.amount = Math.max(shake.amount, reduced ? 0 : s); },
@@ -259,6 +259,7 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
       base.pos.y += lerp(0.14, 0.12, portrait); base.pos.z += lerp(0.22, 0.1, portrait);
       base.fov += lerp(3, 3, portrait);
     }
+    if (crowd > 4) { base.pos.y += lerp(0.12, 0.1, portrait); base.pos.z += lerp(0.14, 0.12, portrait); base.fov += 2; }
     director.setPortrait(portrait);
   }
 
@@ -480,10 +481,11 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
   return {
     cues: true, // onCue('aim' | 'fire') is called, so the UI need not guess the timing
     setSeats(seats) {
-      crowd = seats?.mode === 'last';
+      crowd = seats?.mode === 'last' ? seats.seats?.length ?? 4 : 0;
       frameBase();
       director.setSeats(seats);
     },
+    expectCrowd() { director.expectCrowd(); },
     sync(view) { director.sync(view); },
     play(event, view) { return director.play(event, view); },
     consider(seat) { director.consider(seat); },

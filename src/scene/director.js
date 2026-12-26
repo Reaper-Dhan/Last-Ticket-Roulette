@@ -19,17 +19,51 @@ const GUN_MID = 0.146;                              // gun origin is the grip; i
 const MUZZLE = (0.622 - GUN_MID) * GUN_SCALE;       // muzzle, from the middle
 
 // Where everything sits, relative to the local player: near = you, far = across, left = the seat at the
-// side (co-op partner), right = the fourth seat of Last Ticket. Tall screens pull the outer things in.
-// Clockwise from the local seat: near, left, far, right.
-const ROLES = ['near', 'left', 'far', 'right'];
-const OTHERS = ['left', 'far', 'right'];
-const SIDE = new Set(['left', 'right']);
+// side (co-op partner), right = the fourth seat of Last Ticket, and four more chairs between them for a
+// table of up to eight. Tall screens pull the outer things in. Clockwise from the local seat.
+const ROLES = ['near', 'left', 'left2', 'farLeft', 'far', 'farRight', 'right2', 'right'];
+const OTHERS = ROLES.slice(1);
+const SIDE = new Set(['left', 'left2', 'right', 'right2']);
+const hand = (role) => (/left/i.test(role) ? 1 : /right/i.test(role) ? -1 : 0); // 1: on your left
+// the chairs taken in Last Ticket, by how many others there are
+const CHAIRS = [
+  [], ['far'], ['left', 'right'], ['left', 'far', 'right'], ['left', 'farLeft', 'farRight', 'right'],
+  ['left', 'farLeft', 'far', 'farRight', 'right'], ['left', 'left2', 'farLeft', 'farRight', 'right2', 'right'], OTHERS,
+];
+const seatNo = (seat) => Math.max(0, Number(seat?.[1]) - 1 || 0);
 
-function layoutFor(p, mode = 'solo') {
+// More than three others: smaller places, closer together. Mirrored, so only the left is written down.
+function crowdPlaces(L, others) {
+  const two = others > 5, mid = others % 2 === 1; // two to a side; one straight across
+  const chairs = {
+    left: two ? [L(1.02, 0.74), L(0.06, -0.3)] : [L(1.02, 0.72), L(-0.22, -0.5)],
+    left2: [L(1.02, 0.82), L(-0.6, -0.92)],
+    farLeft: [mid ? L(0.62, 0.46) : L(0.38, 0.3), L(-1.14, -1.45)],
+    far: [0, L(-1.2, -1.55)],
+  };
+  const rows = { left: two ? 0.1 : -0.16, left2: -0.38, farLeft: mid ? 0.4 : 0.22, far: 0 };
+  const edge = L(0.575, 0.52);
+  const out = { case: {}, tickets: {}, ticketYaw: {}, fare: {}, who: {} };
+  for (const role of OTHERS) {
+    const left = role.replace(/[rR]ight/, (w) => (w[0] === 'R' ? 'Left' : 'left')), s = -(hand(role) || 1), side = SIDE.has(role);
+    const row = rows[left], [x, z] = chairs[left];
+    out.case[role] = (i) => (side ? T(s * edge, row + (i - 1.5) * 0.066, 0.012) : T(s * row + (i - 1.5) * 0.066, -0.53, 0.012));
+    out.tickets[role] = side ? T(s * (edge - 0.12), row) : T(s * row, -0.43);
+    out.ticketYaw[role] = side ? -s * 0.55 : -s * row * 0.5;
+    out.fare[role] = side ? T(s * (edge - 0.12), row + 0.12) : T(s * row + 0.12, -0.43);
+    out.who[role] = { pos: V(s * x, 0, z), yaw: Math.atan2(-s * x, side ? 0.35 : 1.5) };
+  }
+  out.who.host = { pos: V(mid ? L(0.32, 0.24) : 0, 0, L(-2.05, -2.35)), yaw: -0.1 };
+  return out;
+}
+
+function layoutFor(p, mode = 'solo', others = 3) {
   const L = (a, b) => THREE.MathUtils.lerp(a, b, p);
   const last = mode === 'last', coop = mode === 'coop';
   const sideCase = (s) => (i) => T(s * L(0.55, 0.44), (i - 1.5) * L(0.11, 0.105) - 0.05, 0.012);
-  return {
+  const crowd = last && others > 3;
+  const layout = {
+    small: crowd ? 0.62 : 1, // how big the others' things are
     gun: T(0, L(0.02, 0.0), 0.022),
     // twelve to a load: two rows of six
     spent: (i) => T((i % 6 - 2.5) * L(0.082, 0.074), (i < 6 ? L(0.15, 0.13) : L(0.255, 0.235))),
@@ -52,7 +86,7 @@ function layoutFor(p, mode = 'solo') {
       left: T(L(-0.57, -0.45), L(0.2, 0.2)), right: T(L(0.55, 0.45), L(-0.33, -0.3)),
     },
     self: last ? T(L(0.48, 0.35), L(0.48, 0.32)) : T(L(0.45, 0.35), L(0.47, 0.32)),
-    charge: last ? T(L(0.39, 0.3), L(-0.29, -0.3)) : T(0, L(-0.17, -0.15)),
+    charge: crowd ? T(0, L(-0.32, -0.3)) : last ? T(L(0.39, 0.3), L(-0.29, -0.3)) : T(0, L(-0.17, -0.15)),
     who: {
       far: { pos: V(coop ? L(0, 0.16) : 0, 0, L(-1.12, last ? -1.3 : -1.08)), yaw: 0 },
       left: { pos: V(L(-1.02, last ? -0.62 : -0.58), 0, L(-0.22, -0.6)), yaw: L(Math.PI * 0.42, 0.9) },
@@ -60,15 +94,18 @@ function layoutFor(p, mode = 'solo') {
       host: { pos: V(L(0.5, 0.3), 0, L(-2.0, -2.3)), yaw: -0.1 },
     },
   };
+  if (crowd) for (const [part, places] of Object.entries(crowdPlaces(L, others))) Object.assign(layout[part], places);
+  return layout;
 }
 
-const teamOf = (seat, mode) => (mode === 'last' ? 'ABCD'['1234'.indexOf(seat[1])] : mode === 'duel' ? (seat === 'p2' ? 'B' : 'A') : seat === 'con' ? 'B' : 'A');
-const rolesFor = (mode, mine) => {
-  const none = { near: mine, left: null, far: null, right: null };
+const teamOf = (seat, mode) => (mode === 'last' ? 'ABCDEFGH'[seatNo(seat)] : mode === 'duel' ? (seat === 'p2' ? 'B' : 'A') : seat === 'con' ? 'B' : 'A');
+const rolesFor = (mode, mine, seats) => {
+  const none = { ...Object.fromEntries(ROLES.map((r) => [r, null])), near: mine };
   if (mode === 'last') {
-    const at = Math.max(0, '1234'.indexOf(mine[1]));
-    const seat = (k) => `p${((at + k) % 4) + 1}`;
-    return { near: mine, left: seat(1), far: seat(2), right: seat(3) };
+    const all = seats?.length > 1 ? seats : ['p1', 'p2', 'p3', 'p4'];
+    const at = Math.max(0, all.indexOf(mine));
+    CHAIRS[all.length - 1].forEach((role, k) => { none[role] = all[(at + k + 1) % all.length]; });
+    return none;
   }
   const other = mine === 'p2' ? 'p1' : 'p2';
   if (mode === 'duel') return { ...none, far: other };
@@ -91,6 +128,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   let lastView = null;
 
   const roleOf = (seat) => ROLES.find((r) => roles[r] === seat) ?? 'far';
+  const small = (role) => (role === 'near' ? 1 : L.small);
   const seatsNow = () => ROLES.map((r) => roles[r]).filter(Boolean);
 
   // ---------- set dressing ----------
@@ -268,14 +306,14 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   function applyAim(role) {
     const c = chars[role];
     if (!c?.aim) return;
-    const w = L.who[role], { target, self } = c.aim;
+    const w = L.who[role], { target, self } = c.aim, crowd = L.small < 1;
     const to = self ? null : (roleOf(target) === 'near' ? rig.camera().clone() : headOf(target).add(V(0, -0.12, 0)));
     c.holder.position.copy(w.pos);
     let yaw = w.yaw;
     if (to) {
       const d = to.clone().sub(w.pos).setY(0);
       // lean in, but across a short gap draw back, or the muzzle would pass through them
-      const reach = roleOf(target) === 'near' ? (role === 'far' ? 0.55 : 0.3) : Math.min(0.08, d.length() - 1.32);
+      const reach = roleOf(target) === 'near' ? (SIDE.has(role) ? 0.3 : 0.55) : Math.min(0.08, d.length() - (crowd ? 1.12 : 1.32));
       d.normalize();
       c.holder.position.addScaledVector(d, reach * c.lunge);
       yaw += (Math.atan2(d.x, d.z) - w.yaw) * c.lunge;
@@ -292,7 +330,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   const SELF_REACH = 0.16;
   const meAt = V(0, 0, 0), meM = new THREE.Matrix4(), meV = V(0, 0, 0);
   function buildMe() {
-    const variant = gameMode === 'last' ? '1234'.indexOf(mine[1]) : mine === 'p2' ? 1 : 0;
+    const variant = gameMode === 'last' ? seatNo(mine) : mine === 'p2' ? 1 : 0;
     if (chars.near?.variant === variant || chars.near?.dead || !human(HUMANS[variant])) return;
     if (chars.near) { root.remove(chars.near.holder); delete chars.near; }
     buildChar('near', 'passenger', variant);
@@ -374,6 +412,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   }
 
   // ---------- characters ----------
+  // Real figures replace the drawn ones as they arrive, but never under someone holding the gun.
+  let stale = false;
   const chars = {}; // role -> { model, holder, head, key }
   function buildChar(role, kind, variant) {
     const key = `${kind}${variant}${human(kind === 'conductor' ? kind : HUMANS[variant]) ? ' real' : ''}`;
@@ -415,6 +455,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       const s = shrouds[role];
       s.position.set(c.head.x, c.head.y - 0.22, c.head.z + 0.12);
       hit.seat[role].position.set(c.head.x, c.head.y - 0.26, c.head.z);
+      hit.seat[role].scale.x = L.small < 1 ? 0.75 : 1;
     }
     const h = chars.host;
     if (h) {
@@ -440,7 +481,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       if (t) root.remove(t.obj);
       const obj = createTickets(THREE, max);
       root.add(obj);
-      obj.scale.setScalar(Math.min(1.1, 0.3 / (obj.userData.width ?? 0.3)));
+      obj.scale.setScalar(Math.min(1.1, 0.3 / (obj.userData.width ?? 0.3)) * small(role));
       t = tickets[role] = { obj, max };
     }
     t.obj.position.copy(L.tickets[role]);
@@ -468,15 +509,15 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     return holder;
   };
   let rackObjs = [null, null, null, null];
-  const bagObjs = { near: [], left: [], far: [], right: [] };
-  function ensure(current, id, pos) {
+  const bagObjs = Object.fromEntries(ROLES.map((r) => [r, []]));
+  function ensure(current, id, pos, scale = 1) {
     if (!id) { if (current) root.remove(current); return null; }
     let o = current;
     if (o?.userData.id !== id) { if (o) root.remove(o); o = sized(id); }
     if (o.parent !== root) root.add(o);
     o.position.copy(pos);
     o.rotation.set(0, 0, 0);
-    o.scale.setScalar(1);
+    o.scale.setScalar(scale);
     return o;
   }
 
@@ -586,27 +627,31 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       if (!on) { bagObjs[role].forEach((o) => o && root.remove(o)); bagObjs[role] = []; continue; }
       const p0 = L.case[role](0), p3 = L.case[role](3);
       const along = SIDE.has(role);
-      const len = (along ? p3.z - p0.z : p3.x - p0.x) + 0.125;
+      const k = small(role), wide = 0.118 * k;
+      const len = (along ? p3.z - p0.z : p3.x - p0.x) + 0.125 * k;
       tray.g.position.set((p0.x + p3.x) / 2, TABLE_Y, (p0.z + p3.z) / 2);
       let corner = 0;
       for (const child of tray.g.children) {
-        if (child.name === 'base') child.scale.set(along ? 0.118 : len, 0.011, along ? len : 0.118);
+        if (child.name === 'base') child.scale.set(along ? wide : len, 0.011, along ? len : wide);
         else {
-          const w = along ? 0.118 : len, d = along ? len : 0.118;
+          const w = along ? wide : len, d = along ? len : wide;
+          child.scale.set(0.018 * k, 0.015, 0.018 * k);
           child.position.set((corner & 1 ? 1 : -1) * (w / 2 - 0.006), 0.008, (corner & 2 ? 1 : -1) * (d / 2 - 0.006));
           corner++;
         }
       }
-      tray.wells.forEach((w, i) => { w.position.copy(L.case[role](i)).y += 0.0006; });
+      tray.wells.forEach((w, i) => { w.position.copy(L.case[role](i)).y += 0.0006; w.scale.setScalar(k); });
       const bag = v.bag[seat] ?? [];
-      for (let i = 0; i < 4; i++) bagObjs[role][i] = ensure(bagObjs[role][i], bag[i] ?? null, L.case[role](i));
+      for (let i = 0; i < 4; i++) bagObjs[role][i] = ensure(bagObjs[role][i], bag[i] ?? null, L.case[role](i), k);
       buildTickets(seat, v.max[seat]);
       setLives(seat, v.lives[seat], false);
       coins[role].forEach((c, i) => {
         c.visible = i < (v.fare[seat] ?? 0);
-        c.position.copy(L.fare[role]).add(c.userData.at);
+        c.scale.setScalar(k);
+        c.position.copy(L.fare[role]).addScaledVector(c.userData.at, k);
       });
-      badgeMarks[role].position.copy(L.tickets[role]).add(V(role === 'near' ? 0.17 : -0.17, 0, 0.02));
+      badgeMarks[role].scale.setScalar(0.45 * k);
+      badgeMarks[role].position.copy(L.tickets[role]).add(V((role === 'near' ? 0.17 : -0.17) * k, 0, 0.02));
       hushMarks[role].position.copy(tray.g.position).y += 0.09;
       if (role !== 'near') shrouds[role].material.opacity = v.out[seat] ? SHROUD : 0;
     }
@@ -680,14 +725,16 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     return theirs <= 1 ? 'angry' : theirs < mineLeft ? 'wary' : theirs > mineLeft ? 'pleased' : 'calm';
   };
 
-  function setSeats({ mine: m = 'p1', mode: md = 'solo' } = {}) {
+  const layout = () => layoutFor(portrait, gameMode, seatsNow().length - 1);
+  function setSeats({ mine: m = 'p1', mode: md = 'solo', seats = null } = {}) {
     gameMode = md;
     mine = m;
     wipe();
-    roles = rolesFor(md, m);
-    L = layoutFor(portrait, md);
+    roles = rolesFor(md, m, seats);
+    L = layout();
+    if (md === 'last') loadHumans(() => { stale = true; }, seatsNow().map((s) => HUMANS[seatNo(s)]));
     // a traveller keeps their face whichever chair you see them from
-    const variant = (seat) => (md === 'last' ? '1234'.indexOf(seat[1]) : seat === 'p2' ? 1 : 0);
+    const variant = (seat) => (md === 'last' ? seatNo(seat) : seat === 'p2' ? 1 : 0);
     for (const role of OTHERS) {
       const seat = roles[role];
       buildChar(role, !seat ? null : seat === 'con' ? 'conductor' : 'passenger', seat && seat !== 'con' ? variant(seat) : 0);
@@ -711,7 +758,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   function setPortrait(p) {
     if (Math.abs(p - portrait) < 0.01) return;
     portrait = p;
-    L = layoutFor(p, gameMode);
+    L = layout();
     placeChars();
     sync(lastView);
   }
@@ -869,12 +916,12 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     } else if (self) {
       // under the chin, pointing up
       const h = headOf(by);
-      muzzle = h.clone().add(V(br === 'left' ? 0.16 : br === 'right' ? -0.16 : 0.07, -0.22, SIDE.has(br) ? 0.05 : 0.2));
+      muzzle = h.clone().add(V(hand(br) * 0.16 || 0.07, -0.22, SIDE.has(br) ? 0.05 : 0.2));
       dir = h.clone().add(V(0, 0.06, 0)).sub(muzzle).normalize();
     } else {
       const t = headOf(target).add(V(0, -0.12, 0));
       if (br === 'near') muzzle = V(0.1, TABLE_Y + 0.47, portrait ? 0.3 : 0.36);
-      else muzzle = headOf(by).add(V(br === 'left' ? 0.34 : br === 'right' ? -0.34 : 0.14, -0.4, SIDE.has(br) ? 0.1 : 0.45));
+      else muzzle = headOf(by).add(V(hand(br) * 0.34 || 0.14, -0.4, SIDE.has(br) ? 0.1 : 0.45));
       dir = t.sub(muzzle).normalize();
     }
     return { pos: muzzle.clone().addScaledVector(dir, -MUZZLE), quat: quatLook(dir), roll: 0 };
@@ -1067,7 +1114,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       bagObjs[role][i] = o;
       const paid = coins[role].slice(v.fare[seat], v.fare[seat] + (e.cost ?? 0));
       paid.forEach((c, k) => move(c, L.rack(slot), 0.45 + k * 0.08, { lift: 0.14 }).then(() => { c.visible = false; }));
-      await move(o, L.case[role](i), 0.7, { lift: 0.22, onStep: (k) => { o.rotation.y = k * Math.PI * 2; } });
+      await move(o, L.case[role](i), 0.7, { lift: 0.22, onStep: (k) => { o.rotation.y = k * Math.PI * 2; o.scale.setScalar(1 + (small(role) - 1) * k); } });
     },
 
     async use(e, view, ok) {
@@ -1079,9 +1126,10 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       const o = bagObjs[role][index] ?? sized(id);
       bagObjs[role].splice(index, 1);
       const from = o.position.clone();
-      const up = from.clone().add(V(0, 0.2, role === 'near' ? -0.08 : role === 'far' ? 0.08 : 0));
-      if (SIDE.has(role)) up.x += role === 'left' ? 0.1 : -0.1;
-      await move(o, up, 0.35, { curve: ease.out, onStep: (k) => { o.scale.setScalar(1 + k * 0.6); o.rotation.y = k * 0.6; } });
+      const up = from.clone().add(V(0, 0.2, role === 'near' ? -0.08 : SIDE.has(role) ? 0 : 0.08));
+      if (SIDE.has(role)) up.x += hand(role) * 0.1;
+      const big = small(role);
+      await move(o, up, 0.35, { curve: ease.out, onStep: (k) => { o.scale.setScalar(big + k * 0.6); o.rotation.y = k * 0.6; } });
       if (!ok()) { root.remove(o); return; }
       const mid = up.clone().add(V(0, o.userData.h * 0.7, 0));
       let flourish = 0.45;
@@ -1105,7 +1153,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
         o.position.y = up.y - (id === 'brake' ? Math.sin(Math.min(1, k * 2) * Math.PI / 2) * 0.07 : 0);
       }, ease.linear);
       if (id === 'coal' && ok()) await move(o, gun.localToWorld(V(0, 0.07, -0.06)), 0.3, { curve: ease.in });
-      await tweens.run(0.2, (k) => o.scale.setScalar(Math.max(0.01, 1.6 * (1 - k))));
+      await tweens.run(0.2, (k) => o.scale.setScalar(Math.max(0.01, (big + 0.6) * (1 - k))));
       root.remove(o);
       // close the gap in the case
       if (ok()) await Promise.all(bagObjs[role].map((n, i) => (n && i >= index ? move(n, L.case[role](i), 0.18) : null)));
@@ -1221,7 +1269,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       const role = roleOf(e.seat);
       v.badge[e.seat] = true;
       const b = badgeMarks[role];
-      const home = L.tickets[role].clone().add(V(role === 'near' ? 0.17 : -0.17, 0, 0.02));
+      const home = L.tickets[role].clone().add(V((role === 'near' ? 0.17 : -0.17) * small(role), 0, 0.02));
       b.visible = true;
       b.position.copy(home).y += 0.25;
       await move(b, home, 0.55, { curve: ease.in });
@@ -1487,17 +1535,13 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   };
   const alive = (role) => () => !!roles[role] && !v.out[roles[role]];
   const charBox = new THREE.BoxGeometry(0.56, 0.86, 0.34);
-  const small = new THREE.BoxGeometry(0.13, 0.19, 0.13);
+  const cube = new THREE.BoxGeometry(0.13, 0.19, 0.13);
   const hit = {
     self: addHit(new THREE.CylinderGeometry(0.095, 0.095, 0.09, 16), { kind: 'self' }, alive('near'), 0.092),
     tickets: addHit(new THREE.BoxGeometry(0.33, 0.17, 0.11), { kind: 'self' }, alive('near'), 0),
-    seat: {
-      far: addHit(charBox, { kind: 'seat', get seat() { return roles.far; } }, alive('far'), 0),
-      left: addHit(charBox, { kind: 'seat', get seat() { return roles.left; } }, alive('left'), 0),
-      right: addHit(charBox, { kind: 'seat', get seat() { return roles.right; } }, alive('right'), 0),
-    },
-    rack: [0, 1, 2, 3].map((slot) => addHit(small, { kind: 'rack', slot }, () => !!v.rack[slot], 0.07)),
-    case: [0, 1, 2, 3].map((index) => addHit(small, { kind: 'case', index }, () => !!v.bag[roles.near]?.[index], 0.064)),
+    seat: Object.fromEntries(OTHERS.map((r) => [r, addHit(charBox, { kind: 'seat', get seat() { return roles[r]; } }, alive(r), 0)])),
+    rack: [0, 1, 2, 3].map((slot) => addHit(cube, { kind: 'rack', slot }, () => !!v.rack[slot], 0.07)),
+    case: [0, 1, 2, 3].map((index) => addHit(cube, { kind: 'case', index }, () => !!v.bag[roles.near]?.[index], 0.064)),
   };
   function placeHits() {
     hit.self.position.copy(L.self).y += 0.04;
@@ -1526,7 +1570,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     if (t.kind === 'seat') {
       const role = roleOf(t.seat);
       hoverRing.position.copy(L.case[role](1)).lerp(L.case[role](2), 0.5).y = TABLE_Y + 0.016;
-      hoverRing.scale.setScalar(0.27);
+      hoverRing.scale.setScalar(0.27 * L.small);
     } else if (t.kind === 'self') {
       hoverRing.position.copy(L.self).y += 0.018;
       hoverRing.scale.setScalar(0.092);
@@ -1556,6 +1600,10 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     const t = hovered?.userData.target ?? considered;
     if (!t || mode !== 'play') return 0;
     if (t.kind === 'self') return -1.15;
+    if (t.kind === 'seat' && L.small < 1) { // straight at them: the chairs are too close for a rough guess
+      const h = headOf(t.seat);
+      return Math.atan2(L.gun.z - h.z, h.x - L.gun.x);
+    }
     if (t.kind === 'seat') return { left: 2.3, far: 1.2, right: -0.2 }[roleOf(t.seat)] ?? 0;
     return 0;
   }
@@ -1565,7 +1613,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   // the Conductor's lamp spills its mood colour over his end of the table
   const lampPool = flat(fx.glow, 0x4fae6e, 0.9, 0.55, 0);
   // soft contact shade under whatever is resting on the table: one instanced draw
-  const BLOBS = 72;
+  const BLOBS = 160;
   const blobs = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: fx.glow, color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false, fog: false }),
@@ -1632,7 +1680,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       const role = present[Math.floor(Math.random() * present.length)];
       const c = chars[role];
       if (c && !v.out[roles[role]]) {
-        const d = V(role === 'left' ? 1 : role === 'right' ? -1 : 0, -0.1, SIDE.has(role) ? 0 : 1);
+        const d = V(SIDE.has(role) ? hand(role) : 0, -0.1, SIDE.has(role) ? 0 : 1);
         fx.smoke(c.head.clone().addScaledVector(d, 0.16).add(V(0, -0.1, 0)), { dir: d, n: 5, size: 0.1, dur: 2.2, color: 0xb8cbd6, rise: 0.08, spread: 0.04, alpha: 0.16 });
       }
     }
@@ -1640,7 +1688,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     const role = roles[roleOf(v.turn)] ? roleOf(v.turn) : 'near';
     const at = L.case[role](1).lerp(L.case[role](2), 0.5);
     turnPool.position.set(at.x, TABLE_Y + 0.013, at.z);
-    turnPool.scale.set(SIDE.has(role) ? 0.28 : 0.75, SIDE.has(role) ? 0.7 : 0.27, 1);
+    turnPool.scale.set(SIDE.has(role) ? 0.28 : 0.75, SIDE.has(role) ? 0.7 : 0.27, 1).multiplyScalar(role === 'near' ? 1 : (1 + L.small) / 2);
     const want = mode === 'play' ? 0.32 + (reduced ? 0 : Math.sin(t * 2.4) * 0.06) : 0;
     turnPool.material.opacity += (want - turnPool.material.opacity) * Math.min(1, dt * 3);
   }
@@ -1658,6 +1706,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   }
 
   const api = {
+    /** The figures for the last four chairs are only fetched when a table may need them. */
+    expectCrowd() { loadHumans(() => { stale = true; }, HUMANS); },
     sync, play, update, setHover, crowns, busy: () => held,
     consider(seat) { considered = seat ? (seat === mine ? { kind: 'self' } : { kind: 'seat', seat }) : null; },
     snapshot, setSeats, setPortrait, aim: () => lastAim,
@@ -1680,8 +1730,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   };
 
   setSeats({ mine: 'p1', mode: 'solo' });
-  // Real figures replace the drawn ones as they arrive, but never under someone holding the gun.
-  let stale = false;
   function swapIn() {
     if (!stale || held || follow) return;
     stale = false;
@@ -1693,6 +1741,6 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     buildMe();
     placeChars();
   }
-  loadHumans(() => { stale = true; });
+  loadHumans(() => { stale = true; }, ['conductor', ...HUMANS.slice(0, 4)]);
   return api;
 }
