@@ -123,7 +123,7 @@ tunnels rewrite it), the connection is refused; list the public address to allow
 `npm run deploy` builds the game and publishes it as a Worker, with one Durable Object running the same
 rooms as the Node server. Before the first deploy, run `npx wrangler login` and change `routes` in
 `wrangler.jsonc` to your own domain, or remove it to use the `workers.dev` address only. The game is
-served under `/last-ticket/`; its first address, `/hollow-six/`, leads there. Deploying ends any online games in progress.
+served under `/last-ticket/`. Deploying ends any online games in progress.
 
 ## Dropped connections
 
