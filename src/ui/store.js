@@ -5,7 +5,7 @@ const OLD_KEY = 'hollow-six:v1'; // from before the game got its present name: r
 
 export const DEFAULTS = {
   master: 0.8, music: 0.6, sfx: 0.8, mute: false,
-  quality: 'high', reducedMotion: null, captions: true, assist: true, confirm3d: true, blood: true, chat: true,
+  quality: 'high', reducedMotion: null, captions: true, assist: true, confirm3d: true, blood: true, chat: true, heart: true,
   noticed: false, guided: false, name: '', best: 0, rivals: 3, look: 'random',
   prologue: false, chapters: 0, endRed: false, endDoor: false,
   run: 0, // the part the solo story goes on from

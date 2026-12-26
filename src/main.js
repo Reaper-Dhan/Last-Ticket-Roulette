@@ -164,6 +164,7 @@ async function boot() {
         if (key === 'quality' || key === 'look') rebuildScene();
         if (key === 'assist') ui.render();
         if (key === 'chat') ui.chatSetting();
+        if (key === 'heart') heart({});
       },
     },
   });
@@ -197,6 +198,7 @@ async function boot() {
   audioComing.then((audioModule) => {
     audio = attempt(() => audioModule?.createAudio()) ?? null;
     attempt(() => audio?.setWeather(themeOf(theme).weather));
+    heart({});
     if (!unlocked) return;
     unlocked = false; // the first touch came before there was anything to hear
     gesture();
@@ -216,7 +218,8 @@ async function boot() {
       // the scene times its own sounds: a shot is heard on the exact flash or click
       onCue: (name, opts) => {
         attempt(() => audio?.play(name, opts));
-        if (name === 'fire') onShot?.();
+        if (name === 'aim') heart({ danger: threat(opts) });
+        if (name === 'fire') { heart({ danger: 0 }); onShot?.(); }
       },
       quality: settings.quality,
       theme,
@@ -290,7 +293,29 @@ async function boot() {
     attempt(() => audio?.setTension(Math.min(1, low + ((view.damage ?? 1) - 1) * 0.15 + view.round * 0.1)));
   }
 
+  // the player's own heart: how many lives are left to them, and whether the gun is on them
+  let mine = null;
+  function heart(change) {
+    mine = change && session && (mine || change.lives !== undefined) ? { ...mine, ...change } : null;
+    attempt(() => audio?.setHeart(settings.heart ? mine : null));
+  }
+  /** What everybody can count: the share of live shells left. It must not tell what is really in the chamber. */
+  function threat({ target }) {
+    if (!session || target !== session.seat) return 0;
+    const { liveLeft = 1, blankLeft = 1 } = ui.view ?? {};
+    return 0.4 + 0.6 * (liveLeft / Math.max(1, liveLeft + blankLeft));
+  }
+  function feel(e) {
+    const { seat } = session ?? {};
+    if (e.type === 'roundStart') heart({ lives: e.lives[seat], max: e.lives[seat], danger: 0 });
+    else if (!mine || e.seat !== seat) return;
+    else if (e.type === 'hurt') heart({ lives: Math.max(0, mine.lives - e.amount), danger: 0 });
+    else if (e.type === 'heal') heart({ lives: Math.min(mine.max, mine.lives + e.amount) });
+    else if (e.type === 'out') heart({ lives: 0 });
+  }
+
   async function playEvent(e, view) {
+    feel(e);
     const animate = () => safe(() => scene?.play(e, view), fast ? 500 : 4000);
     const words = () => safe(() => ui.play(e, view), 8000);
     if (e.type === 'fire' && scene?.cues) {
@@ -363,6 +388,7 @@ async function boot() {
     ui.sync(view, nextLegal);
     attempt(() => scene?.sync(view));
     tension(view);
+    heart({ lives: view.lives[session.seat], max: view.maxLives[session.seat], danger: 0 });
   }
 
   function settle() {
@@ -514,6 +540,7 @@ async function boot() {
     ui.clock(0);
     gone = '';
     earned = [];
+    heart(null);
   }
 
   function seatTable() {
@@ -789,6 +816,7 @@ async function boot() {
       get look() { return building ? null : built; },
       get view() { return ui.view; },
       get legal() { return legal; },
+      get heart() { return settings.heart ? mine : null; },
       step: (action) => perform(action),
       get busy() { return running || !!session?.pending; },
     };

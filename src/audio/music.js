@@ -1,6 +1,6 @@
 // Original score for Last Ticket Roulette. Low brass and bowed iron hold the floor, a prepared
 // piano picks at a broken five-note figure, and everything leans (loosely) on the rail
-// joints. No drum machine: the only pulse is a heart that speeds with tension.
+// joints. No drum machine: the only pulse is the player's own heart, and that is not part of it (heart.js).
 import { tone, noise, createVoice, filtered, rand, mtof } from './synth.js';
 import { PERIOD, PULSE, onRail } from './rail.js';
 
@@ -59,12 +59,6 @@ export function createMusic(ctx, bus, buffers, state) {
     noise(v, buffers.white, { t, dur: 0.05, freq: Math.min(9000, f * 6), q: 6, gain: gain * 0.5, attack: 0.002 });
   }
 
-  function heart(t, gain) {
-    const v = voice(t, { send: 0.04 });
-    tone(v, { t, freq: 72, to: 40, gain, dur: 0.26, attack: 0.014 });
-    tone(v, { t, freq: 144, to: 80, gain: gain * 0.22, dur: 0.13, attack: 0.01 });
-  }
-
   const loose = (t) => t + rand(-0.035, 0.045);
 
   function scheduleStep(t) {
@@ -102,13 +96,6 @@ export function createMusic(ctx, bus, buffers, state) {
       const climb = Math.floor(x * 4);
       bowed(t, ROOT + 36 + climb, 0.008 + 0.018 * x, PERIOD * 2.6);
       bowed(t + PULSE * 0.5, ROOT + 37 + climb + (tension > 0.75 ? 5 : 0), 0.006 + 0.016 * x, PERIOD * 2.4);
-    }
-    // heart: distant when calm, on every pulse when the muzzle is up
-    const every4 = tension < 0.35 ? 4 : tension < 0.7 ? 2 : 1;
-    if (step % every4 === 0) {
-      const g = 0.09 + 0.24 * tension;
-      heart(loose(t), g);
-      heart(t + 0.24 - tension * 0.07, g * 0.6);
     }
   }
 

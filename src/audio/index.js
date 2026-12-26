@@ -4,6 +4,7 @@ import { SFX, SEND, levelFor } from './sfx.js';
 import { prepareShots, decodeShots, spareShot } from './shots.js';
 import { createMusic } from './music.js';
 import { createAmbience } from './ambience.js';
+import { createHeart, AHEAD } from './heart.js';
 
 const LOOKAHEAD = 1.5; // seconds; survives timers throttled to 1 Hz
 const TICK_MS = 100;
@@ -19,6 +20,8 @@ export function createAudio(options = {}) {
   let nodes = null;
   let music = null;
   let ambience = null;
+  let heart = null;
+  let who = null; // whose heart is heard: { lives, max, danger }
   let buffers = null;
   let timer = null;
   let voices = [];
@@ -142,6 +145,8 @@ export function createAudio(options = {}) {
     applyTension();
     buffers = { white: createNoise(ctx, 'white', 3), brown: createNoise(ctx, 'brown', 6), shots: [], pump: null };
     decodeShots(ctx, buffers).catch((err) => console.warn('shots', err));
+    heart = createHeart(ctx, nodes.sfx, buffers);
+    beat();
     if (options.ambience !== false) {
       ambience = createAmbience(ctx, nodes.ambience, buffers, state);
       ambience.setMode(state.mode, ctx.currentTime);
@@ -153,8 +158,11 @@ export function createAudio(options = {}) {
     }
   }
 
+  const beat = () => heart?.set(state.mode === 'play' ? who : null, ctx.currentTime);
+
   function pump(until = ctx.currentTime + LOOKAHEAD) {
     if (!nodes) return;
+    heart.pump(ctx.currentTime, offline ? until : ctx.currentTime + AHEAD);
     music?.pump(ctx.currentTime, until);
     ambience?.pump(ctx.currentTime, until);
   }
@@ -261,10 +269,20 @@ export function createAudio(options = {}) {
           ambience?.setMode(mode, ctx.currentTime);
           music?.setMode(mode, ctx.currentTime);
           applyTension();
+          beat();
           if (!offline) pump();
         }
       } catch (err) {
         console.warn('audio mode', err);
+      }
+    },
+    /** The player's own heart: { lives, max, danger }, or null for none. */
+    setHeart(now) {
+      who = now;
+      try {
+        beat();
+      } catch (err) {
+        console.warn('audio heart', err);
       }
     },
     /** What is heard outside: 'snow', 'sand', 'rain', 'marsh' or 'bubbles'. */

@@ -77,6 +77,12 @@ or eight, with a side for everyone.
 "Your record" keeps results, streaks and eleven stamps. The solo story goes on from the part you reached. All of this
 lives in the browser's storage (`src/ui/record.js`), not on the server.
 
+## Sound
+
+You hear your own heart: slow and faint with all your lives, faster and louder with each one lost, and faster again
+while the gun points at you. How much depends on the live shells everybody can count, so it gives nothing away. It can be
+turned off in Settings (`src/audio/heart.js`).
+
 ## The figures
 
 `public/models/*.glb.gz` are made by `tools/humans/run.sh`; its last step, `tools/humans/pack.mjs`, shrinks and zips

@@ -373,6 +373,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     open('settings', `
       <h2 id="dlg-title">Settings</h2>
       ${range('master', 'Overall volume')}${range('music', 'Music')}${range('sfx', 'Sounds')}
+      ${check('heart', 'Hear my heartbeat', settings.heart)}
       ${check('mute', 'Mute everything', settings.mute)}
       <label class="row">Quality<select data-set="quality"><option value="high">High</option><option value="low">Low</option></select></label>
       ${check('reducedMotion', 'Reduce flashes and motion', on.reducedMotion())}
