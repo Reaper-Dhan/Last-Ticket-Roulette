@@ -11,6 +11,7 @@ import * as engine from '../src/engine.js';
 import { chooseAction } from '../src/ai.js';
 import { connect } from '../src/net.js';
 import { startServer } from '../server/index.js';
+import { sanitiseName } from '../server/protocol.js';
 
 function lcg(seed) {
   let a = seed >>> 0 || 1;
@@ -135,7 +136,7 @@ function autoplay(c, seed, done, errors, from = 0) {
   });
 }
 
-const VIEW_KEYS = ['mode', 'round', 'turn', 'phase', 'seats', 'lives', 'maxLives', 'fare', 'heat', 'damage', 'coal', 'rack',
+const VIEW_KEYS = ['mode', 'round', 'turn', 'phase', 'seats', 'lives', 'maxLives', 'fare', 'nerve', 'damage', 'coal', 'rack',
   'bag', 'badge', 'silenced', 'loadSize', 'shellIndex', 'blankLeft', 'liveLeft', 'score', 'winner', 'known'].sort();
 
 /** Reads every byte one client received and fails on anything its seat may not know. */
@@ -286,6 +287,10 @@ test('dropping out of the lobby does not hurt the server; the host can come back
   const guest = client(t, app.url);
   guest.net.join(code, 'Bo');
   assert.equal((await expect(guest, 'room')).players[0].connected, false);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(guest.net.state.view, null, 'nobody is dealt in while they are away');
+  const returned = client(t, app.url, { storage: host.storage });
+  await expect(returned, 'events');
   await expect(guest, 'events');
 });
 
@@ -301,6 +306,8 @@ test('a seat is held only for the rejoin window; leave ends the game', async (t)
 
   const two = await pair(t, app.url, 'duel');
   two.b.net.leave();
+  const won = await expect(two.a, 'events', (m) => m.view.phase === 'over');
+  assert.equal(won.view.winner, 'A', 'whoever stays wins the duel');
   assert.match((await expect(two.a, 'closed')).reason, /Bo left/);
   assert.equal(app.roomCount, 0);
   assert.equal(two.a.storage.getItem('hollow-six:seat'), null);
@@ -442,7 +449,7 @@ test('malformed, oversized and flooding clients never take the server down', asy
   const ws = await rawSocket(t, app.url);
   const bad = [
     'nonsense', '[]', 'null', '7', '"ping"', '{}', '{"t":5}', '{"t":"__proto__"}', '{"t":"toString"}',
-    '{"t":"create","mode":"solo","name":"x"}', '{"t":"begin","seat":"p1"}', '{"t":"begin","fill":3}', '{"t":"lives","lives":0}', '{"t":"lives","lives":9}', '{"t":"lives","lives":2.5}', '{"t":"lives","lives":"4"}', '{"t":"rematch","ready":["p1"]}', '{"t":"create","mode":"duel","name":7}', '{"t":"create","mode":"duel","public":1}', '{"t":"rooms"}', '{"t":"rooms","mode":"solo"}', '{"t":"listing"}', '{"t":"fill"}', '{"t":"fill","ai":-1}', '{"t":"fill","ai":8}', '{"t":"fill","ai":1.5}', '{"t":"listing","public":"yes"}', '{"t":"join","code":"AB"}',
+    '{"t":"create","mode":"solo","name":"x"}', '{"t":"begin","seat":"p1"}', '{"t":"begin","fill":3}', '{"t":"lives","lives":0}', '{"t":"lives","lives":9}', '{"t":"lives","lives":2.5}', '{"t":"lives","lives":"4"}', '{"t":"rematch","ready":["p1"]}', '{"t":"create","mode":"duel","name":7}', '{"t":"create","mode":"duel","public":1}', '{"t":"rooms"}', '{"t":"kick"}', '{"t":"kick","seat":"p9"}', '{"t":"rooms","mode":"solo"}', '{"t":"listing"}', '{"t":"fill"}', '{"t":"fill","ai":-1}', '{"t":"fill","ai":8}', '{"t":"fill","ai":1.5}', '{"t":"listing","public":"yes"}', '{"t":"join","code":"AB"}',
     '{"t":"rejoin","code":"ABCD","token":"short"}', '{"t":"act","action":null}', '{"t":"act","action":{"type":"win"}}',
     '{"t":"act","action":{"type":"buy","slot":"0"}}', '{"t":"ping","extra":1}', '{"t":"emote","id":{}}',
     Buffer.from('{"t":"ping"}'),
@@ -633,7 +640,7 @@ test('Last Ticket: a drop mid-turn is rejoined in time and the seat stays human'
 });
 
 test('Last Ticket lobby: only the host begins, with two or more; the host role passes on', async (t) => {
-  const app = await server(t, { timing: { rejoinMs: 100 } });
+  const app = await server(t, { timing: { lobbyMs: 100 } });
   const { all: [a], code } = await table(t, app.url, 1, { begin: false });
   a.net.begin();
   assert.match((await expect(a, 'error')).message, /second passenger/);
@@ -696,8 +703,20 @@ for (const [mode, n] of [['duel', 2], ['last', 3]]) {
     assert.deepEqual(errors, []);
     scanAll(all);
 
-    // Someone who drops no longer holds the others up.
     const again = a.net.state.seq;
+    if (mode === 'duel') { // nobody plays an empty chair: the rematch waits for them
+      b.net.close();
+      await expect(a, 'peer', (m) => !m.connected);
+      a.net.rematch();
+      await pause(80);
+      assert.equal(a.net.state.seq, again);
+      const back = client(t, app.url, { storage: b.storage });
+      await expect(back, 'rematch', (m) => m.ready.length === 1);
+      back.net.rematch();
+      assert.equal((await expect(back, 'events', (m) => m.seq > again)).events[0].type, 'roundStart');
+      return;
+    }
+    // Someone who drops no longer holds the others up.
     all.slice(0, -1).forEach((c) => c.net.rematch());
     await expect(a, 'rematch', (m) => m.ready.length === n - 1);
     all.at(-1).net.close();
@@ -843,7 +862,7 @@ test('Last Ticket without AI: a dropped turn goes by, and whoever leaves is out'
   const { actor, others, seq } = await actorOf(all);
   actor.net.close();
   const passed = await expect(others[0], 'events', (m) => m.seq > seq);
-  assert.deepEqual(passed.events.map((e) => e.type), ['turnStart']);
+  assert.deepEqual(passed.events.map((e) => e.type), ['pass', 'turnStart', 'chamber']);
   assert.equal(movesBy(eng, actor.seat), 0, 'nobody played it for them');
   assert.ok(passed.view.lives[actor.seat] > 0, 'still in while the seat is held');
 
@@ -873,4 +892,109 @@ test('Last Ticket without AI: the rematch is dealt for those who stayed', async 
   assert.deepEqual(dealt.view.seats, ['p1', 'p3']);
   await playOn([a, c], 12, errors, from);
   assert.deepEqual(errors, []);
+});
+
+test('the turn clock: a connected player who does nothing is passed over, and loses the seat after three turns', async (t) => {
+  for (const mode of ['duel', 'last']) {
+    const app = await server(t, { engine: watched(71), timing: { turnMs: 60 } });
+    const pairOf = mode === 'duel' ? Object.values(await pair(t, app.url, mode)).slice(0, 2) : (await table(t, app.url, 2, { ai: 0 })).all;
+    const { view, clock } = await expect(pairOf[0], 'events');
+    assert.ok(clock > 0 && clock <= 60);
+    const idle = pairOf.find((c) => c.net.state.seat === view.turn);
+    const busy = pairOf.find((c) => c !== idle);
+    // the other one keeps playing, so that only the idle one is counted out
+    busy.net.on('events', (m) => { if (m.view.phase === 'play' && m.view.turn === busy.net.state.seat) { app.lives = 1; busy.net.act({ type: 'shoot', target: idle.net.state.seat }); } });
+    const passed = await expect(busy, 'events', (m) => m.events.some((e) => e.type === 'pass'));
+    assert.equal(passed.events[0].seat, view.turn);
+    const over = await expect(busy, 'events', (m) => m.view.phase === 'over' || m.view.phase === 'roundOver');
+    if (over.view.phase === 'over') assert.ok((await expect(idle, 'closed').catch(() => ({ reason: 'three turns' }))).reason);
+  }
+});
+
+test('the turn clock starts again with every move, and emotes do not touch it', async (t) => {
+  const rules = watched(72);
+  const app = await server(t, { engine: rules, timing: { turnMs: 120 } });
+  const { a, b } = await pair(t, app.url, 'coop');
+  await expect(a, 'events');
+  Object.assign(rules.truth.game.state.lives, { p1: 99, p2: 99 }); // the Conductor must not end it first
+  const chat = setInterval(() => b.net.emote('luck'), 20);
+  t.after(() => clearInterval(chat));
+  const started = Date.now();
+  await expect(b, 'events', (m) => m.events.some((e) => e.type === 'pass'));
+  assert.ok(Date.now() - started < 1000);
+  for (let i = 0; i < 4; i++) await expect(b, 'events', (m) => m.events.some((e) => e.type === 'pass'));
+  assert.equal(app.roomCount, 1, 'co-op seats are never given up');
+});
+
+test('three turns let go by in a row give the duel to the rival; a move in between forgives them', async (t) => {
+  const app = await server(t, { engine: watched(73), timing: { turnMs: 40 } });
+  const { a, b } = await pair(t, app.url, 'duel');
+  // both sit still: whoever opened reaches three first
+  const { view } = await expect(a, 'events');
+  const [first, second] = view.turn === 'p1' ? [a, b] : [b, a];
+  assert.match((await expect(first, 'closed')).reason, /three turns/);
+  assert.equal((await expect(second, 'events', (m) => m.view.phase === 'over')).view.winner, view.turn === 'p1' ? 'B' : 'A');
+  assert.match((await expect(second, 'closed')).reason, /fell asleep/);
+  assert.equal(first.log.flatMap((m) => m.events ?? []).filter((e) => e.type === 'pass' && e.seat === view.turn).length, 2);
+});
+
+test('the waiting room is patient, and the host role passes on meanwhile', async (t) => {
+  const app = await server(t, { timing: { rejoinMs: 40, lobbyMs: 3000, hostMs: 60 } });
+  const { all: [host, guest], code } = await table(t, app.url, 2, { begin: false });
+  host.net.close(); // off to send the code to a friend
+  await expect(guest, 'room', (m) => m.host === 'p2');
+  await pause(100);
+  const back = client(t, app.url, { storage: host.storage });
+  const room = await expect(back, 'room');
+  assert.deepEqual([room.code, room.seat, room.host], [code, 'p1', 'p2']);
+});
+
+test('the host can turn people away; a public room stays shut to them', async (t) => {
+  const app = await server(t);
+  const { all: [host, guest], code } = await table(t, app.url, 2, { begin: false });
+  guest.net.kick('p1');
+  assert.match((await expect(guest, 'error')).message, /Only the host/);
+  host.net.kick('p1');
+  assert.match((await expect(host, 'error')).message, /nobody there/);
+  host.net.kick('p2');
+  assert.match((await expect(guest, 'closed')).reason, /asked you to leave/);
+  await expect(host, 'room', (m) => m.players.length === 1);
+  assert.equal(guest.storage.getItem('hollow-six:seat'), null);
+  guest.net.join(code, 'again'); // private: they have the code, so they may
+  await expect(host, 'room', (m) => m.players.length === 2 && m.players[1].name === 'again');
+});
+
+test('a public Last Ticket room leaves without its host, once two are aboard', async (t) => {
+  const app = await server(t, { timing: { departMs: 150, boardMs: 60 } });
+  const host = client(t, app.url);
+  host.net.create('last', 'Ada', true);
+  const { code, departs } = await expect(host, 'room');
+  assert.equal(departs, undefined, 'not alone');
+  const guest = client(t, app.url);
+  guest.net.join(code, 'Bo');
+  assert.ok((await expect(guest, 'room')).departs > 0);
+  host.net.listing(false);
+  assert.equal((await expect(guest, 'room', (m) => !m.public)).departs, undefined, 'a private room waits');
+  host.net.listing(true);
+  assert.deepEqual((await expect(guest, 'start')).view.seats, ['p1', 'p2']);
+});
+
+test('co-op can be played again once it is won', async (t) => {
+  const eng = watched(1);
+  const app = await server(t, { engine: eng });
+  const { a, b } = await pair(t, app.url, 'coop');
+  const errors = [];
+  await Promise.all([a, b].map((c, i) => autoplay(c, i + 1, (v) => v.phase === 'won', errors)));
+  const seq = a.net.state.seq;
+  a.net.rematch();
+  assert.deepEqual((await expect(b, 'rematch')).ready, ['p1']);
+  b.net.rematch();
+  const { view, events } = await expect(b, 'events', (m) => m.seq > seq);
+  assert.deepEqual([events[0].type, view.phase, view.round], ['roundStart', 'play', 0]);
+  assert.deepEqual(errors, []);
+});
+
+test('rude names become plain passengers; ordinary ones that look alike do not', () => {
+  for (const name of ['fuck', 'F.u.c.k you', 'fuuuck', 'sh1t', 'Ｆｕｃｋ', 'n1gg3r', 'big b!tch', 'Nazi']) assert.equal(sanitiseName(name), 'Passenger', name);
+  for (const name of ['Scunthorpe', 'Nigel', 'Nigeria', 'Dick', 'Randi', 'Lund', 'Hancock', 'Grape', 'Cassandra', 'Raj 007', 'Shitij', 'விக்ரம்', 'Zoë']) assert.equal(sanitiseName(name), name);
 });

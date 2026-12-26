@@ -199,11 +199,12 @@ export function connect({
     create(mode, name, open = false) { enter({ t: 'create', mode, name, public: open }); },
     fill(ai) { deliver({ t: 'fill', ai }); }, // host only, Last Ticket: how many AI passengers
     lives(n) { deliver({ t: 'lives', lives: n }); }, // host only, private Last Ticket: lives for everyone
+    kick(seat) { deliver({ t: 'kick', seat }); }, // host only, before the game
     listing(open) { deliver({ t: 'listing', public: open }); }, // host only, before the game
     join(code, name) { enter({ t: 'join', code: String(code).trim().toUpperCase(), name }); },
     act(action) { deliver({ t: 'act', action }); },
     begin() { deliver({ t: 'begin' }); }, // host only, Last Ticket
-    rematch() { deliver({ t: 'rematch' }); }, // duel and last, once the game is over
+    rematch() { deliver({ t: 'rematch' }); }, // once the game is over; in co-op, once it is won
     next() { deliver({ t: 'next' }); },
     retry() { deliver({ t: 'retry' }); },
     emote(id) { deliver({ t: 'emote', id }); },

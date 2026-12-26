@@ -8,6 +8,15 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isSlot = (v) => Number.isInteger(v) && v >= 0 && v < 4;
 const only = (obj, keys) => Object.keys(obj).every((k) => keys.includes(k));
 
+// Names are shown to strangers. Letters are folded first, so 5h1t and ｓｈｉｔ are the same word.
+const FOLD = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', 8: 'b', '@': 'a', $: 's', '!': 'i', '|': 'i' };
+const RUDE_ANYWHERE = /n+i+g+(?:g+|u+)(?:e+r+|a+)|f+a+g+g+o+t|f+u+c+k|c+u+n+t+(?!h)|p+e+d+o+p+h|h+i+t+l+e+r|m+a+d+a+r+c+h+o+d|b+h+e+n+c+h+o+d|c+h+u+t+i+y+a|b+i+t+c+h/;
+const RUDE_ALONE = /\b(?:s+h+i+t+(?:s|ty|head)?|fag+s?|rape(?:r|d|s)?|rapist|nazis?|kikes?|spics?|chinks?|trann(?:y|ies)|retard(?:s|ed)?|sluts?|cocks?|dick ?heads?|whores?|puss(?:y|ies)|penis|vagina|porn|kkk|assholes?|gaandu?|bhosdi\w*)\b/;
+export function isRude(name) {
+  const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[0134578@$!|]/g, (c) => FOLD[c] ?? c);
+  return RUDE_ALONE.test(plain.replace(/[^a-z]+/g, ' ')) || RUDE_ANYWHERE.test(plain.replace(/[^a-z]+/g, ''));
+}
+
 export function sanitiseName(raw) {
   const text = typeof raw === 'string' ? raw : '';
   const clean = text
@@ -15,7 +24,8 @@ export function sanitiseName(raw) {
     .replace(/\s+/gu, ' ')
     .replace(/[\p{C}<>]/gu, '') // control, format (bidi overrides), unassigned, markup brackets
     .trim();
-  return [...clean].slice(0, 16).join('').trim() || 'Passenger';
+  const name = [...clean].slice(0, 16).join('').trim();
+  return name && !isRude(name) ? name : 'Passenger';
 }
 
 // Returns a fresh object holding only known fields, or null.
@@ -49,6 +59,7 @@ const PARSERS = {
   rooms: (m) => only(m, ['t', 'mode']) && isMode(m.mode) && { t: 'rooms', mode: m.mode },
   fill: (m) => only(m, ['t', 'ai']) && Number.isInteger(m.ai) && m.ai >= 0 && m.ai < 8 && { t: 'fill', ai: m.ai },
   lives: (m) => only(m, ['t', 'lives']) && Number.isInteger(m.lives) && m.lives >= 1 && m.lives <= 8 && { t: 'lives', lives: m.lives },
+  kick: (m) => only(m, ['t', 'seat']) && SEAT_IDS.has(m.seat) && { t: 'kick', seat: m.seat },
   listing: (m) => only(m, ['t', 'public']) && typeof m.public === 'boolean' && { t: 'listing', public: m.public },
   join: (m) => only(m, ['t', 'code', 'name']) && isCode(m.code) && isName(m.name)
     && { t: 'join', code: m.code.toUpperCase(), name: sanitiseName(m.name) },
