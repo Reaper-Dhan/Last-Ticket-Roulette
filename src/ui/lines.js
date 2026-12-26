@@ -1,9 +1,9 @@
 // The Conductor's announcements. All written for this game.
 const LINES = {
   lastStart: [
-    'Four seated. One return ticket. Please sort it out among yourselves.',
+    'All seated. One return ticket. Please sort it out among yourselves.',
     'The company regrets a printing shortage. Kindly resolve it quietly.',
-    'Good evening, all four of you. I shall only need to remember one face.',
+    'Good evening, all of you. I shall only need to remember one face.',
   ],
   lastWon: ['One passenger may alight. Mind the gap; it is considerable.', 'A single ticket is left, and it has a holder. How tidy.'],
   lastLost: ['Someone is getting off. It is not you.', 'Your seat is reserved. Permanently.'],

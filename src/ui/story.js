@@ -61,21 +61,21 @@ export const DEFEATS = [
 ];
 
 export const PREMISE = {
-  last: 'Four passengers were sold a journey home. The company printed three tickets out and one back. The Conductor stands in the aisle and waits to see who is holding it.',
+  last: 'Everyone at this table was sold a journey home. The company printed one ticket back. The Conductor stands in the aisle and waits to see who is holding it.',
   coop: 'Two tickets came in the post, twelve winters late, for a train that never arrived. You each lost someone on the No. 6. The Conductor will hear one request, if one of you lasts to the end of the line.',
   duel: 'The same seat on the No. 6 has been sold twice. The Conductor regrets the error. He will honour one ticket, and has left you the gun to settle whose.',
 };
 
 // Last Ticket: AI passengers by seat (p1 is used when the human seat is filled by the company).
-export const PASSENGERS = { p1: 'Big Anselm', p2: 'Mr. Quill', p3: 'Old Tamsin', p4: 'Corporal Ode' };
+export const PASSENGERS = { p1: 'Big Anselm', p2: 'Mr. Quill', p3: 'Old Tamsin', p4: 'Corporal Ode', p5: 'Miss Vesper', p6: 'Doctor Rao', p7: 'Ilse Brandt', p8: 'Tommy Pell' };
 
 export const LAST_END = {
   won: { label: 'Alighting', title: 'Your stop', text: [
-    'Three seats are empty and the train is slowing. The Conductor inspects your ticket for a long moment, then holds the door.',
-    'On the platform you count your pockets. Four stubs. You do not remember picking up the other three.',
+    'Every other seat is empty and the train is slowing. The Conductor inspects your ticket for a long moment, then holds the door.',
+    'On the platform you count your pockets. There is a stub in there for everyone who sat down. You do not remember picking them up.',
   ] },
   lost: { label: 'Carried on', title: 'No return', text: [
-    'The company sold four seats and printed one return. The door opens, somebody else steps down, and it shuts again.',
+    'The company sold every seat and printed one return. The door opens, somebody else steps down, and it shuts again.',
     'The Conductor tears your stub in half, neatly, and asks if you would care to see the dinner menu. There has not been dinner for years.',
   ] },
 };

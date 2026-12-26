@@ -12,6 +12,8 @@ const el = (html) => {
 };
 const ORDER = { solo: ['p1', 'con'], duel: ['p1', 'p2'], coop: ['p1', 'con', 'p2'], last: ['p1', 'p2', 'p3', 'p4'] };
 const CASE_KEYS = ['Q', 'W', 'E', 'R'];
+const FOE_KEYS = 'DFGJKLP'; // clockwise from your left
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
 export const EMOTES = [['nice', 'Nice shot', 'Z'], ['careful', 'Careful!', 'X'], ['trust', 'Trust me', 'C'], ['luck', 'Good luck', 'V']];
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const lives = (n) => plural(n, 'life', 'lives');
@@ -96,17 +98,17 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   const obj = (seat) => (mine(seat) ? 'you' : seat === 'con' ? 'the Conductor' : nameOf(seat));
   const verb = (seat, you, they) => `${nameOf(seat)} ${mine(seat) ? you : they}`;
   const teamOf = (seat) => {
-    if (table.mode === 'last') return 'ABCD'[ORDER.last.indexOf(seat)];
+    if (table.mode === 'last') return 'ABCDEFGH'[seat[1] - 1];
     return seat === 'con' || (table.mode === 'duel' && seat === 'p2') ? 'B' : 'A';
   };
   const partner = () => (table.mode === 'coop' ? (table.seat === 'p1' ? 'p2' : 'p1') : null);
   const rival = () => (table.mode === 'duel' ? (table.seat === 'p1' ? 'p2' : 'p1') : 'con');
-  const seats = () => disp?.seats ?? ORDER[table.mode];
+  const seats = () => disp?.seats ?? table.seats ?? ORDER[table.mode];
   // the others, clockwise from your own chair
   const others = () => {
-    const all = ORDER.last;
+    const all = table.seats ?? ORDER.last;
     const i = all.indexOf(table.seat);
-    return [1, 2, 3].map((n) => all[(i + n) % 4]);
+    return all.slice(1).map((_, n) => all[(i + n + 1) % all.length]);
   };
   const targets = () => (table.mode === 'last' ? [table.seat, ...others()] : [table.seat, rival(), partner()].filter(Boolean));
   const alive = (seat) => !!seat && (disp?.lives?.[seat] ?? 0) > 0;
@@ -183,11 +185,12 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     const id = disp?.bag[table.seat]?.[index];
     if (!id) return closeChooser();
     const mate = partner();
-    if (!mate || !alive(mate) || !myTurn()) return on.action({ type: 'use', index });
+    const deafen = id === 'whistle' && table.mode === 'last' ? others().filter((seat) => alive(seat) && allowed((a) => a.type === 'use' && a.index === index && a.target === seat)) : [];
+    if (!myTurn() || (deafen.length < 2 && (!mate || !alive(mate)))) return on.action({ type: 'use', index, ...(deafen.length ? { target: deafen[0] } : {}) });
     const box = q('[data-chooser]');
     // only what is legal now: a whistled seat may still hand things over
-    const options = [];
-    if (allowed((a) => a.type === 'use' && a.index === index && a.target !== mate)) options.push(['Use it', { type: 'use', index }]);
+    const options = deafen.map((seat) => [nameOf(seat), { type: 'use', index, target: seat }]);
+    if (!deafen.length && allowed((a) => a.type === 'use' && a.index === index && a.target !== mate)) options.push(['Use it', { type: 'use', index }]);
     if (id === 'thermos' && allowed((a) => a.type === 'use' && a.index === index && a.target === mate)) options.push([`Pour for ${nameOf(mate)}`, { type: 'use', index, target: mate }]);
     if (allowed((a) => a.type === 'give' && a.index === index)) options.push([`Give to ${nameOf(mate)}`, { type: 'give', index, to: mate }]);
     if (!options.length) return on.action({ type: 'use', index }); // the loop says why not
@@ -272,7 +275,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     plates.clear();
     box.replaceChildren();
     list.forEach((seat, n) => {
-      const k = table.mode === 'last' ? 'DFG'[n] : seat === partner() ? 'F' : 'D';
+      const k = table.mode === 'last' ? FOE_KEYS[n] : seat === partner() ? 'F' : 'D';
       const b = el(`<button type="button" class="plate ${seat === partner() ? 'mate' : ''}" data-target="${seat}" data-seat="${seat}" aria-keyshortcuts="${k}">
         <span class="who"></span><span class="life"></span><span class="holds"></span><span class="go">${ICON.aim}<span></span><kbd>${k}</kbd></span></button>`);
       box.append(b);
@@ -303,22 +306,59 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     hud.classList.toggle('shooting', !!busy);
     const W = innerWidth;
     ammoBox ||= q('.ammo').getBoundingClientRect();
+    if (listed()) return; // the plates stand in rows instead
+    const at = [];
     for (const [seat, b] of plates) {
       const p = points[seat];
       if (!p) continue;
       const w = (b._w ||= b.offsetWidth) + 12;
       const h = (b._h ||= b.offsetHeight);
-      let left = p.side ? p.x : p.x - w / 2 + 6;
       const top = p.side ? p.y - h / 2 : p.y - h;
-      if (top < ammoBox.bottom + 6 && left < ammoBox.right + 8 && W > 700) left = ammoBox.right + 8;
-      left = Math.max(6, Math.min(W - w + 6 - (top < 66 && W > 700 ? 112 : 0), left)); // clear of the corner buttons
-      const at = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
-      if (b._at !== at) b.style.transform = b._at = at;
+      const min = top < ammoBox.bottom + 6 && W > 700 ? ammoBox.right + 8 : 6;
+      const max = W - w + 6 - (top < 66 && W > 700 ? 112 : 0); // clear of the corner buttons
+      const fit = (x) => Math.max(6, Math.min(max, Math.max(min, x)));
+      at.push({ b, p, w, h, top, fit, left: fit(p.side ? p.x : p.x - w / 2 + 6) });
+    }
+    if (at.length > 3) spread(at);
+    for (const { b, p, w, top, left } of at) {
+      const move = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
+      if (b._at !== move) b.style.transform = b._at = move;
       if (b._side !== p.side) b.classList.toggle('side', b._side = p.side);
+      const tip = at.length > 3 ? `${Math.max(14, Math.min(w - 26, p.x - left)).toFixed(0)}px` : ''; // still points at its head
+      if (b._tip !== tip) b.style.setProperty('--tip', b._tip = tip);
+    }
+  }
+  // Many heads side by side: nudge neighbouring plates apart until none covers another.
+  function spread(at) {
+    at.sort((a, b) => a.p.x - b.p.x);
+    for (let pass = 0; pass < 24; pass++) {
+      let clash = false;
+      for (let i = 1; i < at.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const a = at[j];
+          const b = at[i];
+          const over = a.left + a.w - 6 - b.left;
+          if (over < 1 || a.top + a.h + 4 < b.top || b.top + b.h + 4 < a.top) continue;
+          clash = true;
+          a.left = a.fit(a.left - over / 2);
+          b.left = b.fit(b.left + over / 2);
+        }
+      }
+      if (!clash) return;
     }
   }
   let ammoBox = null;
-  const remeasure = () => { ammoBox = null; for (const b of plates.values()) b._w = b._h = 0; };
+  // five or more at the table on a small screen: no room over the heads
+  const listed = () => hud.classList.contains('rows');
+  function rows() {
+    const on = plates.size > 3 && (innerWidth < (plates.size > 5 ? 1240 : 1000) || innerHeight < 600);
+    hud.classList.toggle('crowd', plates.size > 4);
+    if (on) hud.style.setProperty('--under', `${Math.round(q('.ammo').getBoundingClientRect().bottom + 5)}px`);
+    if (on === listed()) return;
+    hud.classList.toggle('rows', on);
+    for (const b of plates.values()) { b.style.transform = b._at = ''; b.classList.remove('side'); b._side = false; }
+  }
+  const remeasure = () => { rows(); ammoBox = null; for (const b of plates.values()) b._w = b._h = 0; };
   addEventListener('resize', remeasure);
 
   const escape = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -349,8 +389,8 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     const s = disp;
     if (!s) return;
     const round = rounds[s.round] ?? { name: '' };
-    const four = table.mode === 'last';
-    q('[data-round]').textContent = four ? 'Last Ticket' : `${round.name} · part ${s.round + 1} of 3`;
+    const last = table.mode === 'last';
+    q('[data-round]').textContent = last ? 'Last Ticket' : `${round.name} · part ${s.round + 1} of 3`;
     q('[data-live]').textContent = s.liveLeft;
     q('[data-blank]').textContent = s.blankLeft;
     const known = s.known || [];
@@ -382,7 +422,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     remeasure();
     mineCard();
     selfButton();
-    const out = four && s.lives[table.seat] <= 0;
+    const out = last && s.lives[table.seat] <= 0;
     q('[data-spectate]').hidden = !(out && s.phase === 'play');
     hud.classList.toggle('my-turn', myTurn());
     const turn = q('[data-turn]');
@@ -471,7 +511,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
   async function showIntro(e) {
     q('h2', intro).textContent = e.name ?? rounds[e.round]?.name ?? '';
     if (table.mode === 'last') q('h2', intro).textContent = 'Last Ticket';
-    q('p', intro).textContent = table.mode === 'last' ? 'Four seats, one return' : `Part ${e.round + 1} of 3`;
+    q('p', intro).textContent = table.mode === 'last' ? `${COUNT[seats().length]} seats, one return` : `Part ${e.round + 1} of 3`;
     intro.hidden = false;
     await new Promise((resolve) => {
       let timer = 0;
@@ -489,6 +529,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     let pause = 120;
     switch (e.type) {
       case 'roundStart': {
+        if (view.seats) s.seats = [...view.seats];
         const max = typeof e.lives === 'object' ? { ...e.lives } : view.maxLives;
         Object.assign(s, {
           round: e.round, phase: 'play', lives: { ...max }, maxLives: max, heat: 0, damage: 1, coal: false, known: [], loadSize: 0, shellIndex: 0, liveLeft: 0, blankLeft: 0,
@@ -613,7 +654,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
         pause = 600;
         break;
       }
-      case 'out': s.lives[e.seat] = 0; outs.push(e.seat); notice(`${verb(e.seat, 'are', 'is')} out.`); if (e.seat !== 'con') say('out'); pause = 800; break;
+      case 'out': s.lives[e.seat] = 0; outs.push(e.seat); notice(e.left ? `${nameOf(e.seat)} left the train, and is out.` : `${verb(e.seat, 'are', 'is')} out.`); if (e.seat !== 'con') say('out'); pause = 800; break;
       case 'heat':
         s.heat = e.heat;
         s.damage = e.damage;
@@ -675,7 +716,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     /** Winner first, then the others from last out to first out. */
     standings(winnerSeat) {
       const out = [...outs].reverse();
-      const rest = ORDER.last.filter((id) => id !== winnerSeat && !out.includes(id));
+      const rest = seats().filter((id) => id !== winnerSeat && !out.includes(id));
       return [winnerSeat, ...rest, ...out.filter((id) => id !== winnerSeat)].filter(Boolean).map((id) => (mine(id) ? 'You' : nameOf(id)));
     },
     rename(names, bots) {
@@ -688,6 +729,7 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
       table = { offline: {}, ...next };
       outs = [];
       document.documentElement.classList.toggle('four', table.mode === 'last');
+      document.documentElement.classList.toggle('crowd', others().length > 3);
       disarm();
       closeChooser();
       render();
@@ -721,12 +763,11 @@ export function createUI(root, { items, rounds, settings, on, speed = 1 }) {
     },
     cancel: () => closeChooser() || disarm(),
     skipIntro() { if (!finishIntro) return false; finishIntro(); return true; },
-    /** The seat a shoot key aims at: s yourself, d f g clockwise. */
+    /** The seat a shoot key aims at: s yourself, the others clockwise. */
     keyTarget(key) {
-      const i = 'sdfg'.indexOf(key);
-      if (i < 0 || (table.mode !== 'last' && i > 2)) return null;
-      if (table.mode === 'last') return targets()[i];
-      return [table.seat, rival(), partner()][i];
+      const i = `S${FOE_KEYS}`.indexOf(key.toUpperCase());
+      if (i < 0 || key.length > 1) return null;
+      return (table.mode === 'last' ? targets() : [table.seat, rival(), partner()])[i] ?? null;
     },
   };
 }

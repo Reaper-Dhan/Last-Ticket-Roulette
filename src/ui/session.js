@@ -7,9 +7,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const copy = (x) => JSON.parse(JSON.stringify(x));
 
 /** Engine in the browser: you are p1, every other seat plays itself. */
-export function createLocalSession({ engine, ai, mode = 'solo', seed, speed = 1, emit }) {
+export function createLocalSession({ engine, ai, mode = 'solo', rivals = 3, seed, speed = 1, emit }) {
   const names = mode === 'last' ? { ...PASSENGERS, p1: 'You' } : { p1: 'You', con: 'the Conductor' };
-  const game = engine.createGame({ mode, seed, round: 0, names });
+  const seats = mode === 'last' ? Object.keys(PASSENGERS).slice(0, rivals + 1) : undefined; // you and the AI passengers
+  const game = engine.createGame({ mode, seed, round: 0, names, seats });
   const seat = 'p1';
   let left = false;
 
@@ -22,7 +23,7 @@ export function createLocalSession({ engine, ai, mode = 'solo', seed, speed = 1,
     mode,
     seat,
     names,
-    bots: mode === 'last' ? ['p2', 'p3', 'p4'] : ['con'],
+    bots: mode === 'last' ? seats.slice(1) : ['con'],
     get view() { return game.view(seat); },
     start: () => send(game.start(), true),
     act(action) { send(game.act(seat, action)); },
@@ -61,7 +62,7 @@ export function hasSavedSeat() {
 const UNREACHABLE_MS = 8000;
 
 /**
- * Online play. `hooks`: room(info) peer(seat, connected) emote(seat, id) error(text)
+ * Online play. `hooks`: rooms(mode, list) room(info) peer(seat, connected) emote(seat, id) error(text)
  * closed(reason) status(status) unreachable().
  */
 export function createNetSession({ net: netModule, emit, hooks, url }) {
@@ -87,7 +88,10 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     connected: false,
     pending: false,
     aiTurn: () => false,
-    create(mode, name) { net.create(mode, name); },
+    browse(mode) { net.browse(mode); },
+    create(mode, name, open) { net.create(mode, name, open); },
+    listing(open) { net.listing(open); },
+    fill(ai) { net.fill(ai); },
     join(code, name) { net.join(code, name); },
     act(action) { session.pending = true; net.act(action); },
     next() { net.next(); },
@@ -115,11 +119,12 @@ export function createNetSession({ net: netModule, emit, hooks, url }) {
     hooks.status(status);
   });
   on('room', (m) => {
-    Object.assign(session, { mode: m.mode, seat: m.seat, players: m.players });
+    Object.assign(session, { mode: m.mode, seat: m.seat, players: m.players, ai: m.ai });
     session.names = { con: 'The Conductor', ...Object.fromEntries(m.players.map((p) => [p.seat, p.name])) };
     session.bots = m.players.filter((p) => p.bot).map((p) => p.seat);
-    hooks.room({ code: m.code, mode: m.mode, seat: m.seat, players: m.players, host: m.host, max: m.max });
+    hooks.room({ code: m.code, mode: m.mode, seat: m.seat, players: m.players, host: m.host, max: m.max, public: m.public, ai: m.ai });
   });
+  on('rooms', (m) => hooks.rooms(m.mode, m.rooms ?? []));
   // 'start' is always followed by 'events', which carries the same view plus what happened
   on('events', (m) => {
     session.view = m.view;

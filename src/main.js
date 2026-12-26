@@ -107,6 +107,7 @@ async function boot() {
       reducedMotion,
       online: () => !!session?.online,
       mode: () => session?.mode,
+      expectCrowd: () => attempt(() => scene?.expectCrowd?.()),
       lastSolo: startLast,
       begin: () => session?.begin?.(),
       rematch: () => advance('rematch'),
@@ -114,7 +115,11 @@ async function boot() {
       emote: (id) => sendEmote(id),
       solo: startSolo,
       again: startSolo,
-      create: (mode, name) => goOnline((s) => s.create(mode, name)),
+      browse,
+      create: (mode, name, open) => goOnline((s) => s.create(mode, name, open)),
+      fill: (n) => session?.fill?.(n),
+      ai: () => session?.ai > 0,
+      listing: (open) => session?.listing?.(open),
       join: (code, name) => goOnline((s) => s.join(code, name)),
       next: () => advance('next'),
       retry: () => advance('retry'),
@@ -422,8 +427,9 @@ async function boot() {
 
   function seatTable() {
     const { mode, seat, names, online, bots } = session;
-    ui.setTable({ mode, seat, names, online, bots });
-    sceneSeats = { mine: seat, mode, names, bots };
+    const seats = session.view?.seats;
+    ui.setTable({ mode, seat, seats, names, online, bots });
+    sceneSeats = { mine: seat, mode, seats, names, bots };
     attempt(() => scene?.setSeats(sceneSeats));
     ui.show(true);
     setMode('play');
@@ -446,7 +452,7 @@ async function boot() {
     session?.leave();
     const seed = seedParam ?? Math.floor(Math.random() * 2 ** 31);
     try {
-      session = createLocalSession({ engine, ai, mode, seed, speed, emit });
+      session = createLocalSession({ engine, ai, mode, rivals: settings.rivals, seed, speed, emit });
       guided = !settings.guided;
       ui.setGuiding(guided);
       seatTable();
@@ -476,9 +482,13 @@ async function boot() {
           guided = !settings.guided;
           ui.setGuiding(guided);
         }
+        else if (String(batch.view.seats) !== String(sceneSeats?.seats)) seatTable(); // a rematch without those who left
         emit(batch);
       },
       hooks: {
+        rooms(mode, list) {
+          if (session === created) screens.lobbyRooms(list);
+        },
         room(info) {
           if (session !== created) return;
           everJoined = true;
@@ -505,7 +515,7 @@ async function boot() {
           ui.peer(seat, connected);
           if (!seated) return;
           ui.notice(connected ? `${name} is back.` : `${name} lost the connection.`);
-          const held = created.mode === 'last' ? 'An AI covers any turn after 12 seconds; the seat is theirs for 60.' : 'Their seat is held for 60 seconds.';
+          const held = created.mode === 'last' ? `Their turn ${created.ai ? 'is played by an AI' : 'is skipped'} after 12 seconds; the seat is theirs for 60.` : 'Their seat is held for 60 seconds.';
           ui.net(connected ? '' : `${name} is reconnecting. ${held}`);
         },
         rematch(ready) {
@@ -518,13 +528,15 @@ async function boot() {
           if (text && seated) ui.notice(`${seat === created.seat ? 'You' : created.names[seat] ?? 'They'}: “${text}”`);
         },
         error(message) {
-          if (seated) refuse(message);
+          if (seated && screens.name === 'ending') screens.rematchState(message, true);
+          else if (seated) refuse(message);
           else screens.lobbyError(message);
           refreshReady();
         },
         status(status) {
           if (status === 'open') ui.net('');
           else if (status === 'reconnecting' && everJoined) ui.net('Connection lost. Reconnecting…');
+          else if (status === 'reconnecting') screens.lobbyRooms(null);
           refreshReady();
         },
         unreachable() {
@@ -533,6 +545,7 @@ async function boot() {
           // the saved seat stays, so another reload can still take it back
           if (screens.name === 'message') return failed('Your compartment is out of reach', 'The game server did not answer. Reload the page to try for your seat again.');
           screens.lobbyError(NO_SERVER);
+          screens.lobbyRooms(null, 'The list of rooms cannot be reached.');
         },
         closed(reason) {
           if (session !== created) return;
@@ -551,10 +564,13 @@ async function boot() {
     return created;
   }
 
-  function goOnline(command) {
-    if (!netModule || !/^https?:$/.test(location.protocol)) return screens.lobbyError(NO_SERVER);
+  function goOnline(command, busy = 'Contacting the station…') {
+    if (!netModule || !/^https?:$/.test(location.protocol)) {
+      screens.lobbyRooms(null, 'The list of rooms cannot be reached.');
+      return screens.lobbyError(NO_SERVER);
+    }
     screens.lobbyError('');
-    screens.lobbyBusy('Contacting the station…');
+    screens.lobbyBusy(busy);
     if (!session?.online) {
       session?.leave();
       try {
@@ -566,6 +582,11 @@ async function boot() {
       }
     }
     command(session);
+  }
+
+  /** Keeps the lobby's list of public rooms up to date until a room is joined or the lobby is left. */
+  function browse(mode) {
+    goOnline((s) => s.browse(mode), '');
   }
 
   let emoteAt = 0;

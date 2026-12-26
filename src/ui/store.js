@@ -3,7 +3,7 @@ const KEY = 'hollow-six:v1';
 export const DEFAULTS = {
   master: 0.8, music: 0.6, sfx: 0.8, mute: false,
   quality: 'high', reducedMotion: null, captions: true, assist: true, confirm3d: true, blood: true,
-  noticed: false, guided: false, name: '', best: 0,
+  noticed: false, guided: false, name: '', best: 0, rivals: 3,
   prologue: false, chapters: 0, endRed: false, endDoor: false,
 };
 
