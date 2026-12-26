@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, MODES, ROUNDS_LAST } from '../src/engine.js';
+import { createGame, lastLives, LAST_SEATS, MODES } from '../src/engine.js';
 import { chooseAction, ROUND_SKILL } from '../src/ai.js';
 import { lcg, shoot, give, use, types, rig } from './helpers.js';
 
@@ -15,7 +15,6 @@ const live = (opts) => rig(['live'], { mode: 'last', ...opts });
 test('Last Ticket tables, start state and a random opener', () => {
   assert.deepEqual(MODES.last.order, SEATS);
   assert.deepEqual(MODES.last.teams, { A: ['p1'], B: ['p2'], C: ['p3'], D: ['p4'] });
-  assert.deepEqual(ROUNDS_LAST.map((r) => [r.lives, r.load]), [[4, 12]]);
   assert.equal(ROUND_SKILL.last.length, 1);
   const openers = new Set();
   for (let seed = 0; seed < 200; seed++) {
@@ -158,4 +157,51 @@ test('the AI aims by the table, not by seat name, and remembers who aimed at it'
   g.state.grudge.p2 = 'p4';
   const sore = count();
   assert.ok(sore.p4 > sore.p1 + 60 && sore.p4 > sore.p3 + 60, JSON.stringify(sore));
+});
+
+const seated = (seats, seed = 1) => {
+  const g = createGame({ mode: 'last', seed, seats });
+  g.start();
+  return g;
+};
+
+test('two to eight seats, any of them; a bigger table gets fewer lives each', () => {
+  for (let n = 2; n <= 8; n++) {
+    const taken = LAST_SEATS.slice(8 - n); // the first seats need not be the ones taken
+    const g = seated(taken);
+    assert.deepEqual(g.state.seats, taken);
+    assert.deepEqual(Object.values(g.state.lives), taken.map(() => lastLives(n)));
+    const me = g.state.turn;
+    assert.deepEqual(g.legal(me).filter((a) => a.type === 'shoot').map((a) => a.target).sort(), taken);
+  }
+  assert.deepEqual([2, 4, 5, 8].map(lastLives), [4, 4, 3, 3]);
+  assert.deepEqual(seated(['p7', 'p2', 'p5']).state.seats, ['p2', 'p5', 'p7'], 'clockwise, however they are given');
+  for (const bad of [[], ['p1'], ['p1', 'p1'], ['p1', 'con'], ['p1', 'p9']]) {
+    assert.throws(() => createGame({ mode: 'last', seats: bad }), /two to eight/, String(bad));
+  }
+});
+
+test('an absent player: the turn goes by, or they are out for good', () => {
+  const g = seated(['p1', 'p3', 'p6'], 5);
+  const me = g.state.turn;
+  const next = g.state.seats[(g.state.seats.indexOf(me) + 1) % 3];
+  const other = g.state.seats.find((s) => s !== me && s !== next);
+  assert.deepEqual(g.pass(next), [], 'not their turn');
+  assert.deepEqual(types(g.pass(me)), ['turnStart']);
+  assert.deepEqual([g.state.turn, g.state.shellIndex], [next, 0]);
+
+  assert.deepEqual(types(g.forfeit(next)), ['out', 'turnStart'], 'on their own turn');
+  assert.deepEqual([g.state.lives[next], g.state.turn], [0, other]);
+  assert.deepEqual(g.forfeit(next), [], 'only once');
+  assert.deepEqual(types(g.forfeit(me)), ['out', 'roundEnd', 'gameEnd'], 'the last one left has won');
+  assert.deepEqual([g.state.phase, g.state.winnerSeat], ['over', other]);
+  assert.deepEqual(g.forfeit(other), []);
+
+  const waiting = seated(['p1', 'p2', 'p3'], 5);
+  const turn = waiting.state.turn;
+  assert.deepEqual(types(waiting.forfeit(waiting.state.seats.find((s) => s !== turn))), ['out'], 'out of turn');
+  assert.equal(waiting.state.turn, turn);
+  const duel = createGame({ mode: 'duel', seed: 1 });
+  duel.start();
+  assert.deepEqual([duel.pass(duel.state.turn), duel.forfeit('p1')], [[], []], 'Last Ticket only');
 });

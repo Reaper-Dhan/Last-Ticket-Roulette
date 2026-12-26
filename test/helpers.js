@@ -44,8 +44,7 @@ function favourite(view, me) {
   if (view.mode === 'duel') return me === 'p1' ? 'p2' : 'p1';
   if (view.mode !== 'last') return 'con';
   const at = view.seats.indexOf(me);
-  return [1, 2, 3]
-    .map((k) => view.seats[(at + k) % 4])
+  return view.seats.map((_, k) => view.seats[(at + k) % view.seats.length]).slice(1)
     .filter((s) => view.lives[s] > 0)
     .sort((a, b) => view.lives[a] - view.lives[b] || (view.grudge[me] === b) - (view.grudge[me] === a))[0];
 }

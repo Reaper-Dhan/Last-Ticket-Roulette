@@ -26,8 +26,10 @@ export const ROUNDS = Object.freeze([
   round('Terminus', 5, MAGAZINE, 2),
 ]);
 
-// Last Ticket is a single round of its own.
-export const ROUNDS_LAST = Object.freeze([round('Last Ticket', 4, MAGAZINE, 0)]);
+// Last Ticket is a single round of its own. A bigger table gets fewer lives each, or it would never end.
+export const LAST_SEATS = Object.freeze(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
+export const lastLives = (seated) => (seated <= 4 ? 4 : 3);
+const roundsLast = (seated) => Object.freeze([round('Last Ticket', lastLives(seated), MAGAZINE, 0)]);
 
 const mode = (id, order, teams, bestOf) =>
   Object.freeze({
@@ -42,8 +44,15 @@ export const MODES = Object.freeze({
   solo: mode('solo', ['p1', 'con'], { A: ['p1'], B: ['con'] }, null),
   duel: mode('duel', ['p1', 'p2'], { A: ['p1'], B: ['p2'] }, 3),
   coop: mode('coop', ['p1', 'con', 'p2', 'con'], { A: ['p1', 'p2'], B: ['con'] }, null),
-  last: mode('last', ['p1', 'p2', 'p3', 'p4'], { A: ['p1'], B: ['p2'], C: ['p3'], D: ['p4'] }, null),
+  last: lastMode(LAST_SEATS.slice(0, 4)),
 });
+
+/** Last Ticket between the given seats, two to eight of them, clockwise. Every seat is its own team, A to H. */
+function lastMode(taken) {
+  const order = LAST_SEATS.filter((s) => taken.includes(s));
+  if (order.length < 2 || order.length !== taken.length) throw new Error('Last Ticket needs two to eight different seats.');
+  return mode('last', order, Object.fromEntries(order.map((s) => ['ABCDEFGH'[LAST_SEATS.indexOf(s)], [s]])), null);
+}
 
 const ITEM_IDS = Object.keys(ITEMS);
 const MAX_FARE = 9;
@@ -70,12 +79,13 @@ function hashSeed(seed) {
 }
 
 // `rng` (returns 0..1) replaces the seeded generator; the server passes a cryptographic one.
-export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {} } = {}) {
+// `seats`: who is at the table, for Last Ticket (four unless told).
+export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {}, seats: taken } = {}) {
   if (!Object.hasOwn(MODES, modeId)) throw new Error(`There is no mode "${modeId}".`);
   const last = modeId === 'last';
-  const rounds = last ? ROUNDS_LAST : ROUNDS;
+  const M = last && taken ? lastMode(taken) : MODES[modeId];
+  const rounds = last ? roundsLast(M.seats.length) : ROUNDS;
   if (!rounds[firstRound]) throw new Error(`There is no round ${firstRound}.`);
-  const M = MODES[modeId];
   const teams = Object.keys(M.teams);
   const noScore = () => Object.fromEntries(teams.map((t) => [t, 0]));
   const seats = M.seats;
@@ -193,18 +203,22 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
       events.push({ type: 'restock', rack: [...state.rack] });
       for (const s of seats) if (alive(s)) gainFare(s, 1, events);
     }
-    if (passTurn) {
-      state.silenced[state.turn] = false;
-      if (M.order[pos] !== state.turn) pos = M.order.indexOf(state.turn);
-      // Skip the dead, and never hand one seat two turns running while someone else can act.
-      const other = seats.some((x) => x !== state.turn && alive(x));
-      do pos = (pos + 1) % M.order.length;
-      while (!alive(M.order[pos]) || (other && M.order[pos] === state.turn));
-      state.turn = M.order[pos];
-      events.push({ type: 'turnStart', seat: state.turn, blocked: state.silenced[state.turn] });
-    }
+    if (passTurn) nextTurn(events);
     events.push({ type: 'chamber', index: state.shellIndex });
   }
+
+  function nextTurn(events) {
+    state.silenced[state.turn] = false;
+    if (M.order[pos] !== state.turn) pos = M.order.indexOf(state.turn);
+    // Skip the dead, and never hand one seat two turns running while someone else can act.
+    const other = seats.some((x) => x !== state.turn && alive(x));
+    do pos = (pos + 1) % M.order.length;
+    while (!alive(M.order[pos]) || (other && M.order[pos] === state.turn));
+    state.turn = M.order[pos];
+    events.push({ type: 'turnStart', seat: state.turn, blocked: state.silenced[state.turn] });
+  }
+
+  const standing = () => teams.filter((t) => M.teams[t].some(alive));
 
   function endRound(winner, events) {
     state.winner = winner;
@@ -252,8 +266,8 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     }
     state.damage = Math.min(3, 1 + Math.floor(state.heat / 3));
     events.push({ type: 'heat', heat: state.heat, damage: state.damage });
-    const standing = teams.filter((t) => M.teams[t].some(alive));
-    if (standing.length === 1) return endRound(standing[0], events);
+    const left = standing();
+    if (left.length === 1) return endRound(left[0], events);
     advance(!(kind === 'blank' && by === target), events);
   }
 
@@ -398,6 +412,24 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     rematch() {
       if (!(modeId === 'duel' || last) || state.phase !== 'over') throw new Error('There is no rematch to be had yet.');
       return newMatch();
+    },
+    // Last Ticket, for a player who is not there: their turn goes by without a shot.
+    pass(seat) {
+      if (!last || state.phase !== 'play' || state.turn !== seat) return [];
+      const events = [];
+      nextTurn(events);
+      return events;
+    },
+    // Last Ticket, for a player who will not be back: they are out.
+    forfeit(seat) {
+      if (!last || state.phase !== 'play' || !seats.includes(seat) || !alive(seat)) return [];
+      const events = [{ type: 'out', seat, left: true }];
+      state.lives[seat] = 0;
+      state.badge[seat] = state.silenced[seat] = false;
+      const left = standing();
+      if (left.length === 1) endRound(left[0], events);
+      else if (state.turn === seat) nextTurn(events);
+      return events;
     },
     nextRound() {
       if (state.phase !== 'roundOver') throw new Error('There is no next round yet.');
