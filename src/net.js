@@ -2,7 +2,7 @@
 //
 // const net = connect();            // url defaults to `ws` beside the page
 // net.on('events', ({ events, view, legal, seq }) => ...)
-// Events: every server message type (room start events error peer emote rematch closed pong), receiving the
+// Events: every server message type (rooms room start events error peer emote rematch closed pong), receiving the
 // whole message, plus 'status' -> { status: 'connecting'|'open'|'reconnecting'|'closed' }.
 // on() returns an unsubscribe function.
 
@@ -33,9 +33,10 @@ export function connect({
 } = {}) {
   const address = url ?? defaultUrl();
   const listeners = new Map();
-  const state = { status: 'connecting', code: null, seat: null, mode: null, players: [], host: null, max: 0, ready: [], view: null, legal: [], seq: 0 };
+  const state = { status: 'connecting', code: null, seat: null, mode: null, players: [], host: null, max: 0, public: false, ai: 0, ready: [], view: null, legal: [], seq: 0 };
   let session = null; // { code, token }
   let wanted = null; // a create/join waiting for the socket
+  let browsing = null; // the mode whose public rooms are being read
   let socket = null;
   let attempts = 0;
   let retryTimer = null;
@@ -74,7 +75,7 @@ export function connect({
 
   function forgetRoom() {
     remember(null);
-    Object.assign(state, { code: null, seat: null, mode: null, players: [], host: null, max: 0, ready: [], view: null, legal: [], seq: 0 });
+    Object.assign(state, { code: null, seat: null, mode: null, players: [], host: null, max: 0, public: false, ai: 0, ready: [], view: null, legal: [], seq: 0 });
   }
 
   const isOpen = () => socket?.readyState === 1;
@@ -91,9 +92,9 @@ export function connect({
     awaitingPong = false;
     switch (message.t) {
       case 'room':
-        wanted = null;
+        wanted = browsing = null;
         remember({ code: message.code, token: message.token });
-        Object.assign(state, { code: message.code, seat: message.seat, mode: message.mode, players: message.players, host: message.host, max: message.max });
+        Object.assign(state, { code: message.code, seat: message.seat, mode: message.mode, players: message.players, host: message.host, max: message.max, public: message.public, ai: message.ai ?? 0 });
         break;
       case 'start':
         state.view = message.view;
@@ -141,6 +142,7 @@ export function connect({
       }, heartbeatMs);
       if (wanted) raw(wanted);
       else if (session) raw({ t: 'rejoin', code: session.code, token: session.token });
+      else if (browsing) raw({ t: 'rooms', mode: browsing });
       setStatus('open');
     };
     ws.onmessage = (event) => { if (ws === socket) receive(event.data); };
@@ -189,7 +191,14 @@ export function connect({
       listeners.get(type).add(fn);
       return () => listeners.get(type).delete(fn);
     },
-    create(mode, name) { enter({ t: 'create', mode, name }); },
+    /** Asks for the public rooms of a mode; 'rooms' messages follow now and whenever the list changes. */
+    browse(mode) {
+      browsing = mode;
+      if (isOpen()) raw({ t: 'rooms', mode });
+    },
+    create(mode, name, open = false) { enter({ t: 'create', mode, name, public: open }); },
+    fill(ai) { deliver({ t: 'fill', ai }); }, // host only, Last Ticket: how many AI passengers
+    listing(open) { deliver({ t: 'listing', public: open }); }, // host only, before the game
     join(code, name) { enter({ t: 'join', code: String(code).trim().toUpperCase(), name }); },
     act(action) { deliver({ t: 'act', action }); },
     begin() { deliver({ t: 'begin' }); }, // host only, Last Ticket

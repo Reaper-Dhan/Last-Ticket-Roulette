@@ -3,7 +3,7 @@
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 export const MAX_PAYLOAD = 1024;
 
-const SEAT_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'con']);
+const SEAT_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'con']);
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isSlot = (v) => Number.isInteger(v) && v >= 0 && v < 4;
 const only = (obj, keys) => Object.keys(obj).every((k) => keys.includes(k));
@@ -39,11 +39,16 @@ function cleanAction(a) {
 }
 
 const isName = (v) => v === undefined || typeof v === 'string';
+const isFlag = (v) => v === undefined || typeof v === 'boolean';
+const isMode = (v) => ['duel', 'coop', 'last'].includes(v);
 const isCode = (v) => typeof v === 'string' && /^[A-Za-z]{4}$/.test(v);
 
 const PARSERS = {
-  create: (m) => only(m, ['t', 'mode', 'name']) && ['duel', 'coop', 'last'].includes(m.mode) && isName(m.name)
-    && { t: 'create', mode: m.mode, name: sanitiseName(m.name) },
+  create: (m) => only(m, ['t', 'mode', 'name', 'public']) && isMode(m.mode) && isName(m.name) && isFlag(m.public)
+    && { t: 'create', mode: m.mode, name: sanitiseName(m.name), public: m.public === true },
+  rooms: (m) => only(m, ['t', 'mode']) && isMode(m.mode) && { t: 'rooms', mode: m.mode },
+  fill: (m) => only(m, ['t', 'ai']) && Number.isInteger(m.ai) && m.ai >= 0 && m.ai < 8 && { t: 'fill', ai: m.ai },
+  listing: (m) => only(m, ['t', 'public']) && typeof m.public === 'boolean' && { t: 'listing', public: m.public },
   join: (m) => only(m, ['t', 'code', 'name']) && isCode(m.code) && isName(m.name)
     && { t: 'join', code: m.code.toUpperCase(), name: sanitiseName(m.name) },
   rejoin: (m) => only(m, ['t', 'code', 'token']) && isCode(m.code)

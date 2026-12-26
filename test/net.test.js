@@ -25,7 +25,7 @@ function watched(seed) {
     createGame(options) {
       const game = engine.createGame({ ...options, rng: undefined, seed }); // repeatable deals
       truth.game = game;
-      for (const [method, counter] of [['start', 'starts'], ['nextRound', 'nexts'], ['retryRound', 'retries'], ['rematch'], ['act']]) {
+      for (const [method, counter] of [['start', 'starts'], ['nextRound', 'nexts'], ['retryRound', 'retries'], ['rematch'], ['act'], ['pass'], ['forfeit']]) {
         const real = game[method].bind(game);
         game[method] = (...args) => {
           const events = real(...args);
@@ -70,7 +70,7 @@ function client(t, url, { storage = memory(), bytes = [] } = {}) {
   const net = connect({ url, WebSocket: Recording, storage, backoffMs: 10, maxBackoffMs: 50 });
   t.after(() => net.close());
   const log = [];
-  for (const type of ['room', 'start', 'events', 'error', 'peer', 'emote', 'rematch', 'closed', 'pong']) net.on(type, (m) => log.push(m));
+  for (const type of ['rooms', 'room', 'start', 'events', 'error', 'peer', 'emote', 'rematch', 'closed', 'pong']) net.on(type, (m) => log.push(m));
   return { net, log, bytes, storage, sockets };
 }
 
@@ -326,9 +326,88 @@ test('wrong turn, spoofed seat, room full, bad code, emotes and early next', asy
 
   const third = client(t, app.url);
   third.net.join(code, 'Cy');
-  assert.match((await expect(third, 'error')).message, /full/);
+  assert.match((await expect(third, 'error')).message, /already left/);
   third.net.join(code === 'ZZZZ' ? 'YYYY' : 'ZZZZ', 'Cy');
   assert.match((await expect(third, 'error')).message, /No game/);
+});
+
+test('public rooms are listed, private ones are not, and the list keeps up', async (t) => {
+  const app = await server(t, { timing: { listMs: 5, rejoinMs: 50 } });
+  const looker = client(t, app.url);
+  looker.net.browse('last');
+  assert.deepEqual((await expect(looker, 'rooms')).rooms, []);
+  const lists = (where) => expect(looker, 'rooms', (m) => where(m.rooms));
+
+  const hidden = client(t, app.url);
+  hidden.net.create('last', 'Hidden');
+  const secret = await expect(hidden, 'room');
+  assert.equal(secret.public, false); // private unless asked
+  const other = client(t, app.url);
+  other.net.create('duel', 'Duellist', true); // another mode
+  await expect(other, 'room');
+  const host = client(t, app.url);
+  host.net.create('last', 'Ada', true);
+  const { code, public: open } = await expect(host, 'room');
+  assert.equal(open, true);
+  assert.deepEqual((await lists((r) => r.length)).rooms, [{ code, name: 'Ada', aboard: 1, max: 8 }]);
+
+  // joining from the list
+  const guest = client(t, app.url);
+  guest.net.join(code, 'Bo');
+  assert.equal((await expect(guest, 'room')).public, true);
+  await lists((r) => r[0]?.aboard === 2);
+
+  // only the host may close or open it
+  guest.net.listing(false);
+  assert.match((await expect(guest, 'error')).message, /Only the host/);
+  host.net.listing(false);
+  await expect(guest, 'room', (m) => m.public === false);
+  await lists((r) => r.length === 0);
+  host.net.listing(true);
+  await lists((r) => r[0]?.code === code);
+
+  // a private room opened up is listed too, and leaves the list with its host
+  hidden.net.listing(true);
+  await lists((r) => r.length === 2);
+  hidden.net.close();
+  await lists((r) => r.length === 1);
+
+  // a started game is off the list, and cannot be put back
+  host.net.begin();
+  await expect(host, 'start');
+  await lists((r) => r.length === 0);
+  host.net.listing(false);
+  assert.match((await expect(host, 'error')).message, /already left/);
+
+  // the list never carries seat tokens or the private room's code
+  const seen = looker.bytes.join('');
+  for (const c of [hidden, host, guest]) for (const m of c.log) if (m.t === 'room') assert.ok(!seen.includes(m.token));
+  assert.ok(looker.log.every((m) => m.t === 'rooms'));
+});
+
+test('a full public room leaves the list, and losing the race for its seat is not a wrong guess', async (t) => {
+  const app = await server(t, { timing: { listMs: 5 }, limits: { guesses: 1 } });
+  const looker = client(t, app.url);
+  looker.net.browse('duel');
+  const host = client(t, app.url);
+  host.net.create('duel', 'Ada', true);
+  const { code } = await expect(host, 'room');
+  await expect(looker, 'rooms', (m) => m.rooms.length === 1);
+  const guest = client(t, app.url);
+  guest.net.join(code, 'Bo');
+  await expect(guest, 'start');
+  await expect(looker, 'rooms', (m) => m.rooms.length === 0);
+  for (let i = 0; i < 3; i++) {
+    looker.net.join(code, 'Late');
+    assert.match((await expect(looker, 'error')).message, /already left/);
+  }
+  // still reading the list after the refusal
+  const next = client(t, app.url);
+  next.net.create('duel', 'Cy', true);
+  await expect(looker, 'rooms', (m) => m.rooms[0]?.name === 'Cy');
+  // and the list comes back by itself after the connection drops
+  looker.sockets.at(-1).terminate();
+  await expect(looker, 'rooms', (m) => m.rooms[0]?.name === 'Cy');
 });
 
 test('guessing codes is throttled per address, even across new sockets', async (t) => {
@@ -362,7 +441,7 @@ test('malformed, oversized and flooding clients never take the server down', asy
   const ws = await rawSocket(t, app.url);
   const bad = [
     'nonsense', '[]', 'null', '7', '"ping"', '{}', '{"t":5}', '{"t":"__proto__"}', '{"t":"toString"}',
-    '{"t":"create","mode":"solo","name":"x"}', '{"t":"begin","seat":"p1"}', '{"t":"begin","fill":3}', '{"t":"rematch","ready":["p1"]}', '{"t":"create","mode":"duel","name":7}', '{"t":"join","code":"AB"}',
+    '{"t":"create","mode":"solo","name":"x"}', '{"t":"begin","seat":"p1"}', '{"t":"begin","fill":3}', '{"t":"rematch","ready":["p1"]}', '{"t":"create","mode":"duel","name":7}', '{"t":"create","mode":"duel","public":1}', '{"t":"rooms"}', '{"t":"rooms","mode":"solo"}', '{"t":"listing"}', '{"t":"fill"}', '{"t":"fill","ai":-1}', '{"t":"fill","ai":8}', '{"t":"fill","ai":1.5}', '{"t":"listing","public":"yes"}', '{"t":"join","code":"AB"}',
     '{"t":"rejoin","code":"ABCD","token":"short"}', '{"t":"act","action":null}', '{"t":"act","action":{"type":"win"}}',
     '{"t":"act","action":{"type":"buy","slot":"0"}}', '{"t":"ping","extra":1}', '{"t":"emote","id":{}}',
     Buffer.from('{"t":"ping"}'),
@@ -451,8 +530,8 @@ const scanAll = (all) => {
   all.forEach((c, i) => scan(c, c.seat, ...tokens.filter((_, j) => j !== i)));
 };
 
-/** A Last Ticket room with `n` humans, started (by the host unless the table is full). */
-async function table(t, url, n, { begin = true } = {}) {
+/** A Last Ticket room with `n` humans and `ai` AI passengers, started (by the host unless the table is full). */
+async function table(t, url, n, { begin = true, ai = Math.max(0, 4 - n) } = {}) {
   const all = [];
   let code;
   for (let i = 0; i < n; i++) {
@@ -463,10 +542,11 @@ async function table(t, url, n, { begin = true } = {}) {
     code = room.code;
     Object.assign(c, { seat: room.seat, token: room.token });
     assert.equal(room.seat, `p${i + 1}`);
-    assert.deepEqual([room.host, room.max], ['p1', 4]);
+    assert.deepEqual([room.host, room.max], ['p1', 8]);
     all.push(c);
   }
-  if (begin && n < 4) all[0].net.begin();
+  if (begin && ai) all[0].net.fill(ai);
+  if (begin && n < 8) all[0].net.begin();
   return { all, code };
 }
 
@@ -505,7 +585,7 @@ for (const n of [2, 3, 4]) {
 async function actorOf(all) {
   const m = await expect(all[0], 'events', (e) => e.view.phase === 'play' && all.some((c) => c.seat === e.view.turn));
   const actor = all.find((c) => c.seat === m.view.turn);
-  await expect(actor, 'events', (e) => e.seq === m.seq);
+  if (actor !== all[0]) await expect(actor, 'events', (e) => e.seq === m.seq);
   return { actor, others: all.filter((c) => c !== actor), seq: m.seq };
 }
 
@@ -524,7 +604,7 @@ test('Last Ticket: the active player drops, an AI takes the turn, the old token 
   const back = client(t, app.url, { storage: actor.storage });
   assert.match((await expect(back, 'closed')).reason, /no longer available/);
   back.net.join(code, 'again');
-  assert.match((await expect(back, 'error')).message, /full/);
+  assert.match((await expect(back, 'error')).message, /already left/);
 
   const errors = [];
   await playOn(others, 5, errors);
@@ -631,7 +711,7 @@ const movesBy = (eng, seat) => eng.truth.events.filter((e) => (e.type === 'fire'
 test('Last Ticket cover: an idle player is left alone; a dropped one is played for, and can return', async (t) => {
   const eng = watched(31);
   const app = await server(t, { engine: eng, timing: { coverMs: 150 } });
-  const { all } = await table(t, app.url, 4);
+  const { all } = await table(t, app.url, 3);
   const { actor, others, seq } = await actorOf(all);
   await pause(300);
   assert.equal(others[0].net.state.seq, seq, 'connected but idle');
@@ -642,7 +722,7 @@ test('Last Ticket cover: an idle player is left alone; a dropped one is played f
   assert.ok(Date.now() - dropped >= 140, 'not before the cover delay');
   assert.ok(movesBy(eng, actor.seat) > 0);
   assert.ok(cover.events.length > 0);
-  assert.ok(!others[0].log.some((m) => m.t === 'room' && m.players.some((p) => p.bot)), 'the seat is still theirs');
+  assert.ok(!others[0].log.some((m) => m.t === 'room' && m.players.some((p) => p.bot && p.seat === actor.seat)), 'the seat is still theirs');
 
   const back = client(t, app.url, { storage: actor.storage });
   assert.equal((await expect(back, 'room')).seat, actor.seat);
@@ -685,4 +765,83 @@ test('Last Ticket cover: a rejoin racing the scheduled move never lets the AI mo
     else after += 1;
   }
   assert.ok(before > 0 && after > 0, `both sides of the race were exercised (${before}/${after})`);
+});
+
+test('Last Ticket seats eight people, and leaves by itself when full', async (t) => {
+  const app = await server(t, { engine: watched(41) });
+  const { all, code } = await table(t, app.url, 8);
+  const { view } = await expect(all[7], 'start');
+  assert.deepEqual(view.seats, ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']);
+  const late = client(t, app.url);
+  late.net.join(code, 'Late');
+  assert.match((await expect(late, 'error')).message, /already left/);
+  const errors = [];
+  const [over] = await playOn(all, 6, errors);
+  assert.deepEqual(errors, []);
+  assert.equal(Object.values(over.lives).filter(Boolean).length, 1);
+  scanAll(all);
+});
+
+test('AI passengers come only when the host asks, and make way for people', async (t) => {
+  const app = await server(t);
+  const { all: [host, guest], code } = await table(t, app.url, 2, { begin: false });
+  assert.equal(host.net.state.ai, 0);
+  guest.net.fill(3);
+  assert.match((await expect(guest, 'error')).message, /Only the host/);
+  host.net.fill(7);
+  await expect(guest, 'room', (m) => m.ai === 6); // six seats are free
+  const third = client(t, app.url);
+  third.net.join(code, 'P3');
+  assert.equal((await expect(third, 'room')).ai, 5);
+  host.net.fill(2);
+  await expect(third, 'room', (m) => m.ai === 2);
+  host.net.begin();
+  const { view } = await expect(third, 'start');
+  assert.deepEqual(view.seats, ['p1', 'p2', 'p3', 'p4', 'p5']);
+  assert.deepEqual(host.net.state.players.map((p) => !!p.bot), [false, false, false, true, true]);
+  host.net.fill(0);
+  assert.match((await expect(host, 'error')).message, /already left/);
+  const duel = await pair(t, app.url, 'duel');
+  duel.a.net.fill(1);
+  assert.match((await expect(duel.a, 'error')).message, /already left/);
+});
+
+test('Last Ticket without AI: a dropped turn goes by, and whoever leaves is out', async (t) => {
+  const eng = watched(51);
+  const app = await server(t, { engine: eng, timing: { coverMs: 60, rejoinMs: 400 } });
+  const { all } = await table(t, app.url, 3, { ai: 0 });
+  assert.equal(all[0].net.state.players.length, 3);
+  const { actor, others, seq } = await actorOf(all);
+  actor.net.close();
+  const passed = await expect(others[0], 'events', (m) => m.seq > seq);
+  assert.deepEqual(passed.events.map((e) => e.type), ['turnStart']);
+  assert.equal(movesBy(eng, actor.seat), 0, 'nobody played it for them');
+  assert.ok(passed.view.lives[actor.seat] > 0, 'still in while the seat is held');
+
+  const gone = await expect(others[0], 'events', (m) => m.events.some((e) => e.type === 'out'));
+  assert.equal(gone.view.lives[actor.seat], 0);
+  assert.ok(!others[0].net.state.players.some((p) => p.seat === actor.seat || p.bot));
+
+  others[1].net.leave();
+  const over = await expect(others[0], 'events', (m) => m.view.phase === 'over');
+  assert.equal(over.view.winnerSeat, others[0].seat);
+  others[0].net.rematch();
+  assert.match((await expect(others[0], 'error')).message, /Everyone else has left/);
+});
+
+test('Last Ticket without AI: the rematch is dealt for those who stayed', async (t) => {
+  const app = await server(t, { engine: watched(61) });
+  const { all } = await table(t, app.url, 3, { ai: 0 });
+  const errors = [];
+  await playOn(all, 9, errors);
+  const [a, b, c] = all;
+  b.net.leave();
+  await expect(a, 'room', (m) => m.players.length === 2);
+  const from = a.net.state.seq;
+  a.net.rematch();
+  c.net.rematch();
+  const dealt = await expect(a, 'events', (m) => m.seq > from);
+  assert.deepEqual(dealt.view.seats, ['p1', 'p3']);
+  await playOn([a, c], 12, errors, from);
+  assert.deepEqual(errors, []);
 });
