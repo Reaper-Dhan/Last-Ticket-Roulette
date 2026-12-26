@@ -1,0 +1,26 @@
+const KEY = 'hollow-six:v1';
+
+export const DEFAULTS = {
+  master: 0.8, music: 0.6, sfx: 0.8, mute: false,
+  quality: 'high', reducedMotion: null, captions: true, assist: true, confirm3d: true, blood: true,
+  noticed: false, guided: false, name: '', best: 0,
+  prologue: false, chapters: 0, endRed: false, endDoor: false,
+};
+
+export function load() {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+export function save(settings) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch { /* private mode: keep playing */ }
+}
+
+export function prefersReducedMotion() {
+  return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
