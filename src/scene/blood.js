@@ -2,7 +2,7 @@
 // Everything is two instanced meshes, so a hit costs a couple of draw calls however messy it is.
 import * as THREE from 'three';
 import { canvasTexture } from './fx.js';
-import { TABLE_Y, TABLE_W, TABLE_D } from './world.js';
+import { TABLE_Y, TABLES } from './table.js';
 
 const DROPS = 1300, MARKS = 1500;
 const rnd = (k = 1) => (Math.random() - 0.5) * 2 * k;
@@ -42,6 +42,7 @@ export function createBlood(parent) {
   marks.receiveShadow = true;
   const air = [], down = [], rays = [], leaks = [];
   const N = new THREE.Vector3();
+  let table = TABLES[4];
   let next = 0, enabled = true, dirty = false, flying = false;
   const M = new THREE.Matrix4(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), UP = new THREE.Vector3(0, 1, 0), C = new THREE.Color();
   // one speck under the floor is always drawn, so the shaders are ready before the first hit
@@ -51,7 +52,7 @@ export function createBlood(parent) {
   for (const m of [drops, marks]) { m.setColorAt(0, shade()); none(m); }
 
   function mark(x, z, size, { yaw = Math.random() * 6.3, long = 1, grow = 0.07 } = {}) {
-    if (Math.abs(x) > TABLE_W / 2 - 0.02 || Math.abs(z) > TABLE_D / 2 - 0.02) return;
+    if (!table.holds(x, z, 0.02)) return;
     const i = next++ % MARKS;
     down[i] = { p: new THREE.Vector3(x, TABLE_Y + 0.0022 + (i % 9) * 0.0001, z), q: new THREE.Quaternion().setFromAxisAngle(UP, yaw), size, long, grow, age: 0, run: 0 };
     paint(i);
@@ -74,6 +75,7 @@ export function createBlood(parent) {
   return {
     setEnabled(on) { enabled = on; if (!on) this.clear(); },
     get enabled() { return enabled; },
+    setTable(shape) { table = shape; },
     /** Drops leave `at` mostly along `dir`; `force` is metres a second. */
     spray(at, dir, { n = 60, force = 2.6, spread = 0.5, size = 0.0085 } = {}) {
       if (!enabled) return;
@@ -96,10 +98,9 @@ export function createBlood(parent) {
     /** Runs over the edge of the table nearest (x, z) and falls to the floor for `secs`. */
     leak(x, z, secs) {
       if (!enabled) return;
-      const ex = TABLE_W / 2 - Math.abs(x), ez = TABLE_D / 2 - Math.abs(z);
-      const at = new THREE.Vector3(x, TABLE_Y - 0.01, z);
-      if (ex < ez) at.x = Math.sign(x) * (TABLE_W / 2 + 0.012); else at.z = Math.sign(z) * (TABLE_D / 2 + 0.012);
-      leaks.push({ at, along: ex < ez ? 'z' : 'x', wait: 1.2, left: secs });
+      const { n, out } = table.nearest(x, z), more = table.reach + 0.012 - out;
+      const at = new THREE.Vector3(x + n.x * more, TABLE_Y - 0.01, z + n.z * more);
+      leaks.push({ at, along: new THREE.Vector3(n.z, 0, -n.x), wait: 1.2, left: secs });
     },
     /** Spreads over a few seconds. */
     pool(x, z, size) {
@@ -119,8 +120,7 @@ export function createBlood(parent) {
         if (l.left <= 0) { leaks.splice(i, 1); continue; }
         if (l.wait > 0 || air.length >= DROPS) continue;
         l.wait = 0.03 + Math.random() * 0.12;
-        const p = l.at.clone();
-        p[l.along] += rnd(0.09);
+        const p = l.at.clone().addScaledVector(l.along, rnd(0.09));
         air.push({ p, v: new THREE.Vector3(rnd(0.03), -0.1, rnd(0.03)), r: 0.004 + Math.random() * 0.005, age: 0 });
         drops.setColorAt(air.length - 1, shade());
         drops.instanceColor.needsUpdate = true;
@@ -137,7 +137,7 @@ export function createBlood(parent) {
           const flat = Math.hypot(d.v.x, d.v.z);
           mark(d.p.x, d.p.z, d.r * (7 + Math.random() * 6), { yaw: Math.atan2(d.v.x, d.v.z), long: 1 + Math.min(1.6, flat * 0.6) });
         }
-        const onTable = landed && Math.abs(d.p.x) < TABLE_W / 2 && Math.abs(d.p.z) < TABLE_D / 2;
+        const onTable = landed && table.holds(d.p.x, d.p.z);
         if (d.p.y < 0.01 && i % 2) stick(P.set(d.p.x, 0.006, d.p.z), UP, d.r * (6 + Math.random() * 5), 0);
         if (onTable || d.p.y < 0.01 || d.age > 2) air.splice(i, 1);
       }

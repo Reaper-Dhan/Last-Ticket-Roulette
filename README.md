@@ -45,6 +45,9 @@ On one computer use one tab per player.
 
 "Play alone" seats you with one to seven AI passengers.
 
+The table grows with the company: a square for up to four, a hexagon for five or six, an octagon for seven
+or eight, with a side for everyone.
+
 ## Themes
 
 Five looks for the train: Blizzard, Red Desert, Neon City, Ghost Marsh and Deep Sea. Each has its own view,

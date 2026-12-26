@@ -5,10 +5,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture } from './fx.js';
 import { windowMaterial } from './windows.js';
 import { themeOf } from '../themes.js';
+import { TABLE_Y, TABLES } from './table.js';
 
-export const TABLE_Y = 0.76;
-export const TABLE_W = 1.34;
-export const TABLE_D = 1.26;
 
 const HALF = 1.75;        // saloon half width
 const NARROW = 0.56;      // corridor half width
@@ -513,19 +511,25 @@ function buildCar(uniforms, mats, theme) {
 }
 
 // The player's table: walnut rim, dark leather inlay, brass edge, iron legs.
-function buildTable(mats, [cloth, worn, line]) {
+// One table top of the given shape (table.js), in walnut and felt, on an iron pedestal.
+function buildTable(mats, [cloth, worn, line], shape) {
   const group = new THREE.Group();
-  const rounded = (w, d, r) => {
+  const { sides, reach } = shape, step = (Math.PI * 2) / sides;
+  const RAIL = 0.055, ROUND = sides === 4 ? 0.09 : 0.06;
+  // drawn from above: x to the right, y away from you. Side 0 is yours.
+  const facing = (i) => -Math.PI / 2 + i * step;
+  const hub = (r, round, i) => { // where the corner after side i is rounded from
+    const a = facing(i) + step / 2, d = (r - round) / Math.cos(step / 2);
+    return [Math.cos(a) * d, Math.sin(a) * d];
+  };
+  const outline = (r, round) => {
     const s = new THREE.Shape();
-    const x = w / 2, y = d / 2;
-    s.moveTo(-x + r, -y); s.lineTo(x - r, -y); s.absarc(x - r, -y + r, r, -Math.PI / 2, 0);
-    s.lineTo(x, y - r); s.absarc(x - r, y - r, r, 0, Math.PI / 2);
-    s.lineTo(-x + r, y); s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI);
-    s.lineTo(-x, -y + r); s.absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5);
+    for (let i = 0; i < sides; i++) s.absarc(...hub(r, round, i), round, facing(i), facing(i + 1));
+    s.closePath();
     return s;
   };
-  const slab = (w, d, r, h, y, mat) => {
-    const g = new THREE.ExtrudeGeometry(rounded(w, d, r), { depth: h, bevelEnabled: false, curveSegments: 8 });
+  const slab = (r, h, y, mat) => {
+    const g = new THREE.ExtrudeGeometry(outline(r, ROUND), { depth: h, bevelEnabled: false, curveSegments: 6 });
     g.rotateX(-Math.PI / 2);
     const m = new THREE.Mesh(g, mat);
     m.position.y = y - h;
@@ -533,51 +537,96 @@ function buildTable(mats, [cloth, worn, line]) {
     group.add(m);
     return m;
   };
+  const flat = (s, y, mat) => {
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(s, 6).rotateX(-Math.PI / 2), mat);
+    m.position.y = y;
+    m.receiveShadow = true;
+    group.add(m);
+    return m;
+  };
+
+  const inner = reach - RAIL, half = sides === 6 ? inner / Math.cos(step / 2) : inner; // half the width of the cloth
   const R = rng(8);
-  const felt = canvasTexture(512, 512, (g, w, h) => {
+  const felt = canvasTexture(768, 768, (g, w, h) => {
+    const px = w / 2 / half;
     g.fillStyle = cloth; g.fillRect(0, 0, w, h);
     // worn thin where hands and the gun have rested
-    mottle(g, w, h, 61, 60, 20, 90, worn, '8,10,8', 0.3);
-    for (let i = 0; i < 9000; i++) {
+    mottle(g, w, h, 61, 80, 24, 120, worn, '8,10,8', 0.3);
+    for (let i = 0; i < 16000; i++) {
       g.fillStyle = R() < 0.5 ? `rgba(0,0,0,${R() * 0.25})` : `rgba(220,190,150,${R() * 0.07})`;
-      g.beginPath(); g.arc(R() * w, R() * h, R() * 2.4, 0, 7); g.fill();
+      g.beginPath(); g.arc(R() * w, R() * h, R() * 2.6, 0, 7); g.fill();
     }
     // scratches from a great many games
-    for (let i = 0; i < 70; i++) {
-      g.strokeStyle = `rgba(228,216,189,${0.03 + R() * 0.09})`; g.lineWidth = 0.7;
-      const x = R() * w, y = R() * h, a = R() * 7, l = 8 + R() * 60;
+    for (let i = 0; i < 90; i++) {
+      g.strokeStyle = `rgba(228,216,189,${0.03 + R() * 0.09})`; g.lineWidth = 0.8;
+      const x = R() * w, y = R() * h, a = R() * 7, l = 10 + R() * 80;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
     }
-    g.strokeStyle = `rgba(${line},0.5)`; g.lineWidth = 3;
-    g.strokeRect(22, 22, w - 44, h - 44);
-    g.lineWidth = 1.5; g.strokeRect(34, 34, w - 68, h - 68);
-    for (const [x, y] of [[22, 22], [w - 22, 22], [22, h - 22], [w - 22, h - 22]]) {
-      g.fillStyle = cloth; g.beginPath(); g.arc(x, y, 14, 0, 7); g.fill();
-      g.beginPath(); g.arc(x, y, 14, 0, 7); g.stroke();
+    g.translate(w / 2, h / 2);
+    const corner = (r, i) => { const a = -facing(i) + step / 2, d = (r * px) / Math.cos(step / 2); return [Math.cos(a) * d, Math.sin(a) * d]; };
+    const ring = (r, width, alpha) => {
+      g.strokeStyle = `rgba(${line},${alpha})`; g.lineWidth = width;
+      g.beginPath();
+      for (let i = 0; i < sides; i++) g.lineTo(...corner(r, i));
+      g.closePath(); g.stroke();
+    };
+    ring(inner - 0.03, 5, 0.85);
+    ring(inner - 0.046, 2.2, 0.75);
+    // the middle: a wheel with a spoke to every corner
+    ring(0.2, 2.2, 0.5);
+    ring(0.185, 3.4, 0.42);
+    g.strokeStyle = `rgba(${line},0.32)`; g.lineWidth = 2.2;
+    for (let i = 0; i < sides; i++) {
+      g.beginPath(); g.moveTo(...corner(0.2, i)); g.lineTo(...corner(inner - 0.075, i)); g.stroke();
+      g.beginPath(); g.moveTo(...corner(0.05, i)); g.lineTo(...corner(0.185, i)); g.stroke();
+    }
+    g.beginPath(); g.arc(0, 0, 0.05 * px, 0, 7); g.stroke();
+    // a roundel in every corner
+    for (let i = 0; i < sides; i++) {
+      const [x, y] = corner(inner - 0.034, i);
+      g.fillStyle = cloth; g.strokeStyle = `rgba(${line},0.85)`; g.lineWidth = 2.6;
+      g.beginPath(); g.arc(x, y, 0.021 * px, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = `rgba(${line},0.5)`;
+      g.beginPath(); g.arc(x, y, 0.008 * px, 0, 7); g.fill();
     }
   });
-  slab(TABLE_W, TABLE_D, 0.09, 0.05, TABLE_Y - 0.004, mats.walnutSheen).castShadow = true;
-  slab(TABLE_W + 0.014, TABLE_D + 0.014, 0.095, 0.012, TABLE_Y - 0.022, mats.brass);
-  const inlay = new THREE.Mesh(new THREE.PlaneGeometry(TABLE_W - 0.1, TABLE_D - 0.1), new THREE.MeshStandardMaterial({ map: felt, normalMap: relief('felt', () => normalFrom(grainCanvas(62, 256, 7000, 1.6, 0.5), 0.6)), roughness: 0.9 }));
-  inlay.rotation.x = -Math.PI / 2;
-  inlay.position.y = TABLE_Y;
-  inlay.receiveShadow = true;
-  group.add(inlay);
-  const rubbed = rounded(TABLE_W - 0.02, TABLE_D - 0.02, 0.085).getPoints(10).map((p) => V(p.x, TABLE_Y - 0.0035, -p.y));
-  group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([...rubbed, rubbed[0]]), new THREE.LineBasicMaterial({ color: 0xb8865a, transparent: true, opacity: 0.35 })));
-  // cast iron trestle
+  slab(reach, 0.05, TABLE_Y - 0.004, mats.walnutSheen).castShadow = true;
+  slab(reach + 0.007, 0.012, TABLE_Y - 0.022, mats.brass);
+  slab(reach - 0.05, 0.05, TABLE_Y - 0.054, mats.walnutSheen); // the apron underneath
+  const cover = flat(outline(inner, ROUND * 0.5), TABLE_Y, new THREE.MeshStandardMaterial({ map: felt, normalMap: relief('felt', () => normalFrom(grainCanvas(62, 256, 7000, 1.6, 0.5), 0.6)), roughness: 0.9 }));
+  const uv = cover.geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + uv.getX(i) / half / 2, 0.5 + uv.getY(i) / half / 2);
+  const line3 = (r, round, y, color, opacity) => {
+    const pts = outline(r, round).getPoints(8).map((p) => V(p.x, y, -p.y));
+    group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity })));
+  };
+  line3(reach - 0.01, ROUND, TABLE_Y - 0.0035, 0xb8865a, 0.35); // rubbed pale along the rim
+
   const b = builder();
-  for (const s of [-1, 1]) {
-    const x = s * (TABLE_W / 2 - 0.16);
-    b.rod(mats.iron, V(x, 0.05, 0), V(x, TABLE_Y - 0.05, 0), 0.035);
-    for (const zs of [-1, 1]) {
-      const c = new THREE.QuadraticBezierCurve3(V(x, 0.34, 0), V(x, 0.3, zs * 0.3), V(x, 0.02, zs * 0.42));
-      b.add(mats.iron, new THREE.TubeGeometry(c, 12, 0.025, 7));
-      const d = new THREE.QuadraticBezierCurve3(V(x, TABLE_Y - 0.28, 0), V(x, TABLE_Y - 0.08, zs * 0.08), V(x, TABLE_Y - 0.06, zs * 0.4));
-      b.add(mats.iron, new THREE.TubeGeometry(d, 12, 0.012, 6));
-    }
+  // brass caps where the rails meet, dulled by a great many sleeves
+  const dull = new THREE.MeshStandardMaterial({ color: mats.brass.color.clone().multiplyScalar(0.62), metalness: 0.6, roughness: 0.68 });
+  for (let i = 0; i < sides; i++) {
+    const edge = (r, round) => {
+      const [x, y] = hub(r, round, i), pts = [];
+      for (let k = 0; k <= 6; k++) { const a = facing(i) + (k / 6) * step; pts.push([x + Math.cos(a) * round, y + Math.sin(a) * round]); }
+      const reachOn = 0.045, a0 = facing(i), a1 = facing(i + 1);
+      pts.unshift([pts[0][0] + Math.sin(a0) * reachOn, pts[0][1] - Math.cos(a0) * reachOn]);
+      const end = pts.at(-1);
+      pts.push([end[0] - Math.sin(a1) * reachOn, end[1] + Math.cos(a1) * reachOn]);
+      return pts;
+    };
+    const cap = new THREE.Shape([...edge(reach - 0.003, ROUND), ...edge(inner + 0.006, ROUND * 0.5).reverse()].map(([x, y]) => new THREE.Vector2(x, y)));
+    flat(cap, TABLE_Y - 0.002, dull);
   }
-  b.rod(mats.iron, V(-TABLE_W / 2 + 0.16, 0.3, 0), V(TABLE_W / 2 - 0.16, 0.3, 0), 0.02);
+  // cast iron pedestal: a column, and feet and brackets reaching for the corners
+  b.rod(mats.iron, V(0, 0.08, 0), V(0, TABLE_Y - 0.1, 0), 0.055);
+  b.rod(mats.brass, V(0, 0.36, 0), V(0, 0.4, 0), 0.064);
+  const feet = sides === 8 ? 4 : sides;
+  for (let i = 0; i < feet; i++) {
+    const a = facing(0) + ((i + 0.5) / feet) * Math.PI * 2, x = Math.cos(a), z = -Math.sin(a), out = shape.corner;
+    b.add(mats.iron, new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V(x * 0.03, 0.34, z * 0.03), V(x * out * 0.4, 0.3, z * out * 0.4), V(x * out * 0.66, 0.02, z * out * 0.66)), 12, 0.026, 7));
+    b.add(mats.iron, new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(V(x * 0.03, 0.44, z * 0.03), V(x * out * 0.12, TABLE_Y - 0.14, z * out * 0.12), V(x * out * 0.7, TABLE_Y - 0.11, z * out * 0.7)), 12, 0.014, 6));
+  }
   b.build(group);
   return group;
 }
@@ -701,12 +750,22 @@ export function createWorld({ scene, quality, glowMap, theme = themeOf('winter')
   };
 
   const car = buildCar(uniforms, mats, theme);
-  const table = buildTable(mats, theme.felt);
+  // one of each shape, built when it is first needed
+  const tables = new Map();
+  function setTable(shape) {
+    if (!tables.has(shape)) {
+      const made = buildTable(mats, theme.felt, shape);
+      tables.set(shape, made);
+      group.add(made);
+    }
+    for (const [s, made] of tables) made.visible = s === shape;
+  }
+  setTable(TABLES[4]);
   const lamp = buildLamp(mats, glowMap, theme);
   const LAMP_HOME = V(-0.66, 1.78, -0.55);
   lamp.group.position.set(LAMP_HOME.x, LAMP_HOME.y + lamp.len, LAMP_HOME.z);
   const dust = buildDust(uniforms, glowMap, theme);
-  group.add(car.group, table, lamp.group, dust, buildStory(mats));
+  group.add(car.group, lamp.group, dust, buildStory(mats));
 
   // emergency lamps, one per post; the lose screen puts them out one by one
   const sconces = [];
@@ -761,7 +820,7 @@ export function createWorld({ scene, quality, glowMap, theme = themeOf('winter')
 
   const world = {
     solid: createSolid(car.group, new THREE.Box3(V(-3, 0, -4), V(3, 3, 4))), // walls and seats, for whatever flies into them
-    group, uniforms, mood, sway, key, lamp, mats, sconces,
+    group, uniforms, mood, sway, key, lamp, mats, sconces, setTable,
     lampPosition: V(0, 0, 0),
     kick(k) { swing.vx += (Math.random() - 0.3) * k * 1.3; swing.vz += (Math.random() - 0.5) * k; bumpV += k * 0.12; },
     // one capped burst of warm light at the muzzle

@@ -7,10 +7,10 @@ import { createPassenger } from './passenger.js';
 import { HUMANS, human, awaited, loadHumans } from './human.js';
 import { createShotgun, createShell, createItem, createTickets } from './props.js';
 import { ease, canvasTexture, KIND_COLOR } from './fx.js';
-import { TABLE_Y } from './world.js';
+import { TABLE_Y } from './table.js';
+import { ROLES, OTHERS, SIDE, hand, seatNo, layoutFor, rolesFor } from './layout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const T = (x, z, lift = 0) => V(x, TABLE_Y + lift, z);
 const clamp = THREE.MathUtils.clamp;
 const UP = V(0, 1, 0);
 
@@ -18,101 +18,7 @@ const GUN_SCALE = 0.8;
 const GUN_MID = 0.146;                              // gun origin is the grip; its middle is this far up the barrel
 const MUZZLE = (0.622 - GUN_MID) * GUN_SCALE;       // muzzle, from the middle
 
-// Where everything sits, relative to the local player: near = you, far = across, left = the seat at the
-// side (co-op partner), right = the fourth seat of Last Ticket, and four more chairs between them for a
-// table of up to eight. Tall screens pull the outer things in. Clockwise from the local seat.
-const ROLES = ['near', 'left', 'left2', 'farLeft', 'far', 'farRight', 'right2', 'right'];
-const OTHERS = ROLES.slice(1);
-const SIDE = new Set(['left', 'left2', 'right', 'right2']);
-const hand = (role) => (/left/i.test(role) ? 1 : /right/i.test(role) ? -1 : 0); // 1: on your left
-// the chairs taken in Last Ticket, by how many others there are
-const CHAIRS = [
-  [], ['far'], ['left', 'right'], ['left', 'far', 'right'], ['left', 'farLeft', 'farRight', 'right'],
-  ['left', 'farLeft', 'far', 'farRight', 'right'], ['left', 'left2', 'farLeft', 'farRight', 'right2', 'right'], OTHERS,
-];
-const seatNo = (seat) => Math.max(0, Number(seat?.[1]) - 1 || 0);
-
-// More than three others: smaller places, closer together. Mirrored, so only the left is written down.
-function crowdPlaces(L, others) {
-  const two = others > 5, mid = others % 2 === 1; // two to a side; one straight across
-  const chairs = {
-    left: two ? [L(1.02, 0.74), L(0.06, -0.3)] : [L(1.02, 0.72), L(-0.22, -0.5)],
-    left2: [L(1.02, 0.82), L(-0.6, -0.92)],
-    farLeft: [mid ? L(0.62, 0.46) : L(0.38, 0.3), L(-1.14, -1.45)],
-    far: [0, L(-1.2, -1.55)],
-  };
-  const rows = { left: two ? 0.1 : -0.16, left2: -0.38, farLeft: mid ? 0.4 : 0.22, far: 0 };
-  const edge = L(0.575, 0.52);
-  const out = { case: {}, tickets: {}, ticketYaw: {}, fare: {}, who: {} };
-  for (const role of OTHERS) {
-    const left = role.replace(/[rR]ight/, (w) => (w[0] === 'R' ? 'Left' : 'left')), s = -(hand(role) || 1), side = SIDE.has(role);
-    const row = rows[left], [x, z] = chairs[left];
-    out.case[role] = (i) => (side ? T(s * edge, row + (i - 1.5) * 0.066, 0.012) : T(s * row + (i - 1.5) * 0.066, -0.53, 0.012));
-    out.tickets[role] = side ? T(s * (edge - 0.12), row) : T(s * row, -0.43);
-    out.ticketYaw[role] = side ? -s * 0.55 : -s * row * 0.5;
-    out.fare[role] = side ? T(s * (edge - 0.12), row + 0.12) : T(s * row + 0.12, -0.43);
-    out.who[role] = { pos: V(s * x, 0, z), yaw: Math.atan2(-s * x, side ? 0.35 : 1.5) };
-  }
-  out.who.host = { pos: V(mid ? L(0.32, 0.24) : 0, 0, L(-2.05, -2.35)), yaw: -0.1 };
-  return out;
-}
-
-function layoutFor(p, mode = 'solo', others = 3) {
-  const L = (a, b) => THREE.MathUtils.lerp(a, b, p);
-  const last = mode === 'last', coop = mode === 'coop';
-  const sideCase = (s) => (i) => T(s * L(0.55, 0.44), (i - 1.5) * L(0.11, 0.105) - 0.05, 0.012);
-  const crowd = last && others > 3;
-  const layout = {
-    small: crowd ? 0.62 : 1, // how big the others' things are
-    gun: T(0, L(0.02, 0.0), 0.022),
-    // twelve to a load: two rows of six
-    spent: (i) => T((i % 6 - 2.5) * L(0.082, 0.074), (i < 6 ? L(0.15, 0.13) : L(0.255, 0.235))),
-    // with someone sitting on the right, the rack moves to the middle, behind the gun
-    rack: last ? (i) => T((i - 1.5) * L(0.14, 0.125), L(-0.175, -0.16), 0.045)
-      : (i) => T(L(0.54, 0.43), (i - 1.5) * L(0.14, 0.13) - 0.04, 0.045),
-    case: {
-      near: (i) => T((i - 1.5) * L(0.138, 0.12), L(0.45, 0.47), 0.012),
-      far: (i) => T((i - 1.5) * L(0.12, 0.11), L(-0.38, -0.39), 0.012),
-      left: sideCase(-1),
-      right: sideCase(1),
-    },
-    tickets: {
-      near: T(L(-0.46, -0.31), L(0.36, 0.31)), far: T(L(0.45, 0.3), L(-0.42, -0.29)),
-      left: T(L(-0.49, -0.33), L(-0.43, -0.28)), right: T(L(0.51, 0.36), L(0.27, 0.2)),
-    },
-    ticketYaw: { near: L(0.18, 0.1), far: -0.12, left: 0.55, right: -0.5 },
-    fare: {
-      near: last ? T(L(0.32, 0.2), L(0.46, 0.31)) : T(L(0.46, 0.2), L(0.3, 0.31)), far: T(L(-0.4, -0.2), L(-0.34, -0.29)),
-      left: T(L(-0.57, -0.45), L(0.2, 0.2)), right: T(L(0.55, 0.45), L(-0.33, -0.3)),
-    },
-    self: last ? T(L(0.48, 0.35), L(0.48, 0.32)) : T(L(0.45, 0.35), L(0.47, 0.32)),
-    charge: crowd ? T(0, L(-0.32, -0.3)) : last ? T(L(0.39, 0.3), L(-0.29, -0.3)) : T(0, L(-0.17, -0.15)),
-    who: {
-      far: { pos: V(coop ? L(0, 0.16) : 0, 0, L(-1.12, last ? -1.3 : -1.08)), yaw: 0 },
-      left: { pos: V(L(-1.02, last ? -0.62 : -0.58), 0, L(-0.22, -0.6)), yaw: L(Math.PI * 0.42, 0.9) },
-      right: { pos: V(L(1.02, 0.62), 0, L(-0.22, -0.6)), yaw: -L(Math.PI * 0.42, 0.9) },
-      host: { pos: V(L(0.5, 0.3), 0, L(-2.0, -2.3)), yaw: -0.1 },
-    },
-  };
-  if (crowd) for (const [part, places] of Object.entries(crowdPlaces(L, others))) Object.assign(layout[part], places);
-  return layout;
-}
-
 const teamOf = (seat, mode) => (mode === 'last' ? 'ABCDEFGH'[seatNo(seat)] : mode === 'duel' ? (seat === 'p2' ? 'B' : 'A') : seat === 'con' ? 'B' : 'A');
-const rolesFor = (mode, mine, seats) => {
-  const none = { ...Object.fromEntries(ROLES.map((r) => [r, null])), near: mine };
-  if (mode === 'last') {
-    const all = seats?.length > 1 ? seats : ['p1', 'p2', 'p3', 'p4'];
-    const at = Math.max(0, all.indexOf(mine));
-    CHAIRS[all.length - 1].forEach((role, k) => { none[role] = all[(at + k + 1) % all.length]; });
-    return none;
-  }
-  const other = mine === 'p2' ? 'p1' : 'p2';
-  if (mode === 'duel') return { ...none, far: other };
-  if (mode === 'coop') return { ...none, far: 'con', left: other };
-  return { ...none, far: 'con' };
-};
-
 const shadows = (obj) => obj.traverse((o) => {
   if (o.isMesh && !o.material?.transparent) { o.castShadow = true; o.receiveShadow = true; }
 });
@@ -313,7 +219,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     if (to) {
       const d = to.clone().sub(w.pos).setY(0);
       // lean in, but across a short gap draw back, or the muzzle would pass through them
-      const reach = roleOf(target) === 'near' ? (SIDE.has(role) ? 0.3 : 0.55) : Math.min(0.08, d.length() - (crowd ? 1.12 : 1.32));
+      const reach = roleOf(target) === 'near' ? Math.min(SIDE.has(role) ? 0.3 : 0.55, crowd ? d.length() - 1.35 : 1) : Math.min(0.08, d.length() - (crowd ? 1.12 : 1.32));
       d.normalize();
       c.holder.position.addScaledVector(d, reach * c.lunge);
       yaw += (Math.atan2(d.x, d.z) - w.yaw) * c.lunge;
@@ -437,6 +343,13 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     shadows(model.group);
     if (role !== 'host') model.group.userData.setTableHeight?.(TABLE_Y);
     chars[role] = { model, holder, key, kind, variant, head: V(0, 1.4, -1), mood: '', lunge: 0, aim: null };
+  }
+  /** The table the layout is made for, and your own chair at its edge. */
+  function setTable() {
+    world.setTable(L.shape);
+    blood.setTable(L.shape);
+    MY_SEAT.z = L.shape.reach + 0.49;
+    chair.position.z = MY_SEAT.z + 0.07;
   }
   function placeChars() {
     for (const role of OTHERS) {
@@ -626,17 +539,16 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       if (tickets[role] && !on) tickets[role].obj.visible = false;
       if (!on) { bagObjs[role].forEach((o) => o && root.remove(o)); bagObjs[role] = []; continue; }
       const p0 = L.case[role](0), p3 = L.case[role](3);
-      const along = SIDE.has(role);
       const k = small(role), wide = 0.118 * k;
-      const len = (along ? p3.z - p0.z : p3.x - p0.x) + 0.125 * k;
+      const len = p0.distanceTo(p3) + 0.125 * k;
+      tray.g.rotation.y = L.angle[role];
       tray.g.position.set((p0.x + p3.x) / 2, TABLE_Y, (p0.z + p3.z) / 2);
       let corner = 0;
       for (const child of tray.g.children) {
-        if (child.name === 'base') child.scale.set(along ? wide : len, 0.011, along ? len : wide);
+        if (child.name === 'base') child.scale.set(len, 0.011, wide);
         else {
-          const w = along ? wide : len, d = along ? len : wide;
           child.scale.set(0.018 * k, 0.015, 0.018 * k);
-          child.position.set((corner & 1 ? 1 : -1) * (w / 2 - 0.006), 0.008, (corner & 2 ? 1 : -1) * (d / 2 - 0.006));
+          child.position.set((corner & 1 ? 1 : -1) * (len / 2 - 0.006), 0.008, (corner & 2 ? 1 : -1) * (wide / 2 - 0.006));
           corner++;
         }
       }
@@ -732,6 +644,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     wipe();
     roles = rolesFor(md, m, seats);
     L = layout();
+    setTable();
     if (md === 'last') loadHumans(() => { stale = true; }, seatsNow().map((s) => HUMANS[seatNo(s)]));
     // a traveller keeps their face whichever chair you see them from
     const variant = (seat) => (md === 'last' ? seatNo(seat) : seat === 'p2' ? 1 : 0);
@@ -782,7 +695,9 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
   // from across the table, on the side the shot did not come from
   function leaveBody(side = 1) {
     fallen = true;
-    rig.outside(V(1.04 * side, 1.56, 0.3), V(-0.04 * side, 0.93, 0.98));
+    // at a crowded table somebody sits where the camera would be: look from above the middle instead
+    if (L.small < 1) rig.outside(V(0.5 * side, 1.82, -0.12), V(-0.04 * side, 0.9, MY_SEAT.z - 0.15));
+    else rig.outside(V(1.04 * side, 1.56, 0.3), V(-0.04 * side, 0.93, 0.98));
   }
   // the state after any animation: still in your seat, dead and watching, or dead and done
   function settleMe() {
@@ -825,7 +740,7 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       cue('collapse');
       world.kick(0.35);
       // it runs out over the edge of the table where they fell
-      const p = c.holder.position, x = clamp(p.x, -0.48, 0.48), z = clamp(p.z, -0.44, 0.44);
+      const p = c.holder.position, { x, z } = L.shape.keep(p.x, p.z, 0.18);
       blood.pool(x, z, 0.82);
       blood.pool(x * 0.78 + Math.random() * 0.1, z * 0.72, 0.5);
       blood.pool(x * 0.9 - Math.random() * 0.14, z * 0.9, 0.36);
@@ -1592,7 +1507,9 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
       crown.copy(c.head);
       if (side) crown.x += 0.2; else crown.y += 0.16;
       crown.project(camera);
-      out[roles[role]] = { x: ((crown.x + 1) / 2) * w, y: ((1 - crown.y) / 2) * h, side };
+      // at the octagon the two beside you sit in front of the next two: their plates step aside
+      const aside = L.shape.sides === 8 && (role === 'left' || role === 'right') ? hand(role) * 0.085 : 0;
+      out[roles[role]] = { x: ((crown.x + 1) / 2 - aside) * w, y: ((1 - crown.y) / 2) * h, side };
     }
     return out;
   }
@@ -1688,7 +1605,8 @@ export function createDirector({ scene, world, fx, tweens, rig, onCue }) {
     const role = roles[roleOf(v.turn)] ? roleOf(v.turn) : 'near';
     const at = L.case[role](1).lerp(L.case[role](2), 0.5);
     turnPool.position.set(at.x, TABLE_Y + 0.013, at.z);
-    turnPool.scale.set(SIDE.has(role) ? 0.28 : 0.75, SIDE.has(role) ? 0.7 : 0.27, 1).multiplyScalar(role === 'near' ? 1 : (1 + L.small) / 2);
+    turnPool.rotation.z = L.angle[role];
+    turnPool.scale.set(0.73, 0.275, 1).multiplyScalar(role === 'near' ? 1 : (1 + L.small) / 2);
     const want = mode === 'play' ? 0.32 + (reduced ? 0 : Math.sin(t * 2.4) * 0.06) : 0;
     turnPool.material.opacity += (want - turnPool.material.opacity) * Math.min(1, dt * 3);
   }

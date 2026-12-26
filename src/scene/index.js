@@ -267,7 +267,9 @@ export async function createScene(canvas, { onPick, onHover, onCue, onFrame, qua
       base.pos.y += lerp(0.14, 0.12, portrait); base.pos.z += lerp(0.22, 0.1, portrait);
       base.fov += lerp(3, 3, portrait);
     }
-    if (crowd > 4) { base.pos.y += lerp(0.12, 0.1, portrait); base.pos.z += lerp(0.14, 0.12, portrait); base.fov += 2; }
+    // the bigger the table, the further back
+    if (crowd > 4) { base.pos.y += lerp(0.16, 0.22, portrait); base.pos.z += lerp(0.24, 0.42, portrait); base.fov += 2; }
+    if (crowd > 6) { base.pos.y += lerp(0.12, 0.06, portrait); base.pos.z += lerp(0.14, 0.12, portrait); base.look.y -= lerp(0.03, 0, portrait); base.look.z += lerp(0.06, 0, portrait); }
     director.setPortrait(portrait);
   }
 
