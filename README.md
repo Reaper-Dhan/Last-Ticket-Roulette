@@ -1,7 +1,7 @@
 # Hollow Six
 
 A night train, a blizzard, a twelve-shell 12-gauge and the Conductor. An original browser game built with
-three.js, with a solo story, two-player co-op, two-player duel and Last Ticket (four seats, last one
+three.js, with a solo story, two-player co-op, two-player duel and Last Ticket (two to eight seats, last one
 standing).
 
 **Play it: <https://games.r34p3r-dhan.in/hollow-six/>**
@@ -30,16 +30,26 @@ If you change `PORT` while developing, `npm run dev` passes the same one to the 
 
 ## Two players, one computer
 
-Open <http://localhost:8790> in **two tabs or windows**. In the first, host a co-op or duel game and
-note the 4-letter code. In the second, join with that code. Open the second tab fresh: a *duplicated*
+Open <http://localhost:8790> in **two tabs or windows**. In the first, open a co-op or duel room and
+note the 4-letter code. In the second, join with that code, or pick the room from the list if it is public. Open the second tab fresh: a *duplicated*
 tab copies your seat and takes it over from the first.
 
-## Last Ticket: two to four players
+## Last Ticket: two to eight players
 
-Choose Last Ticket and open a room; up to four players join with the code. The game starts when all
-four seats are taken, or earlier when the host starts it (at least two players), and AI passengers
-fill the empty seats. When a game ends, it restarts once every connected player asks for a rematch.
+Choose Last Ticket, then "Play with people", and open a room; up to eight players join. The game starts
+when all eight seats are taken, or earlier when the host starts it (at least two players). There are no AI
+passengers unless the host adds them in the waiting room. With AI aboard, an AI passenger takes over for
+anyone who leaves; without, whoever leaves is out. Tables of five or more start with three lives each
+instead of four. When a game ends, it restarts once every connected player asks for a rematch.
 On one computer use one tab per player.
+
+"Play alone" seats you with one to seven AI passengers.
+
+## Public and private rooms
+
+A public room is listed in the lobby of its mode, and anyone can join it. A private room is never listed;
+people need its code. The host can switch between the two until the game starts. Full rooms and running
+games are not listed.
 
 ## Two players, same Wi-Fi
 
