@@ -5,12 +5,12 @@ const item = (id, name, cost, blurb) => Object.freeze({ id, name, cost, blurb })
 export const ITEMS = Object.freeze({
   fork: item('fork', 'Tuning Fork', 1, 'Learn whether the chambered shell is live. Only you hear it.'),
   timetable: item('timetable', 'Timetable', 1, 'Learn one unknown later shell, by its place in the gun.'),
-  brake: item('brake', 'Brake Cord', 1, 'Eject the chambered shell. Everyone sees it.'),
+  brake: item('brake', 'Brake Cord', 1, 'Eject the chambered shell, for all to see. Only you see what comes up next.'),
   thermos: item('thermos', 'Thermos', 2, 'Regain 1 life. With a partner, you may pour it for them.'),
   coal: item('coal', 'Hot Coal', 1, 'If the chambered shell is live, it hits for 1 more.'),
-  points: item('points', 'Points Lever', 2, 'Swap the chambered shell with the last one in the gun.'),
+  points: item('points', 'Points Lever', 1, 'Swap the chambered shell with the last one in the gun. Only you see what comes up.'),
   badge: item('badge', 'Brass Badge', 2, 'The next live shell that hits you costs 1 life less.'),
-  whistle: item('whistle', 'Whistle', 2, 'One opponent cannot buy or use items on their next turn.'),
+  whistle: item('whistle', 'Whistle', 1, 'One opponent loses their nerve, and cannot buy or use items on their next turn.'),
 });
 
 // `conExtra`: lives the Conductor gets on top, in co-op only.
@@ -61,6 +61,7 @@ const ITEM_IDS = Object.keys(ITEMS);
 const MAX_FARE = 9;
 const START_FARE = 2;
 const RACK_SIZE = 4;
+const MAX_DAMAGE = 3;
 const BAG_SIZE = 4;
 
 function mulberry32(seed) {
@@ -81,6 +82,9 @@ function hashSeed(seed) {
   return h >>> 0;
 }
 
+/** Random numbers from 0 to 1 that are the same for the same seed (a number or any text). */
+export const randomFrom = (seed) => mulberry32(hashSeed(seed));
+
 // `rng` (returns 0..1) replaces the seeded generator; the server passes a cryptographic one.
 // `seats`: who is at the table, for Last Ticket (four unless told). `lives`: how many each gets there.
 export function createGame({ mode: modeId = 'solo', seed, rng: source, round: firstRound = 0, names = {}, seats: taken, lives: wanted } = {}) {
@@ -93,7 +97,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
   const teams = Object.keys(M.teams);
   const noScore = () => Object.fromEntries(teams.map((t) => [t, 0]));
   const seats = M.seats;
-  const rng = source ?? (seed === undefined || seed === null ? Math.random : mulberry32(hashSeed(seed)));
+  const rng = source ?? (seed === undefined || seed === null ? Math.random : randomFrom(seed));
   const int = (n) => Math.floor(rng() * n);
   const per = (make) => Object.fromEntries(seats.map((s) => [s, make(s)]));
 
@@ -108,6 +112,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
   const alive = (seat) => state.lives[seat] > 0;
   const teamOf = (seat) => teams.find((t) => M.teams[t].includes(seat));
   const foesOf = (seat) => seats.filter((s) => teamOf(s) !== teamOf(seat) && alive(s));
+  const foeTeam = (seat) => teams.find((t) => t !== teamOf(seat));
   const partnerOf = (seat) => M.teams[teamOf(seat)].find((s) => s !== seat);
 
   // Solo and co-op: p1 opens. Duel: a coin toss, the other passenger next, then a fresh toss.
@@ -132,7 +137,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
       lives,
       maxLives: { ...lives },
       fare: per(() => START_FARE),
-      heat: 0,
+      nerve: per(() => 0),
       damage: 1,
       coal: false,
       rack: Array(RACK_SIZE).fill(null),
@@ -184,7 +189,12 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     state.turn = M.order[pos];
     const events = [{ type: 'roundStart', round: r, name: rounds[r].name, lives: { ...state.maxLives } }];
     reload(events);
-    events.push({ type: 'turnStart', seat: state.turn, blocked: false });
+    if (modeId === 'duel') { // going first is worth a lot, so the other one starts behind a badge
+      const second = foesOf(state.turn)[0];
+      state.badge[second] = true;
+      events.push({ type: 'badge', seat: second });
+    }
+    events.push({ type: 'turnStart', seat: state.turn, blocked: false, damage: 1 });
     events.push({ type: 'chamber', index: 0 });
     return events;
   }
@@ -219,12 +229,13 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     do pos = (pos + 1) % M.order.length;
     while (!alive(M.order[pos]) || (other && M.order[pos] === state.turn));
     state.turn = M.order[pos];
-    events.push({ type: 'turnStart', seat: state.turn, blocked: state.silenced[state.turn] });
+    state.damage = 1 + state.nerve[state.turn];
+    events.push({ type: 'turnStart', seat: state.turn, blocked: state.silenced[state.turn], damage: state.damage });
   }
 
   const standing = () => teams.filter((t) => M.teams[t].some(alive));
 
-  function endRound(winner, events) {
+  function endRound(winner, events, forfeited = false) {
     state.winner = winner;
     state.score[winner] += 1;
     let over = false;
@@ -233,7 +244,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
       state.phase = 'over';
       state.winnerSeat = M.teams[winner][0];
     } else if (modeId === 'duel') {
-      over = state.score[winner] > M.bestOf / 2;
+      over = forfeited || state.score[winner] > M.bestOf / 2;
       state.phase = over ? 'over' : 'roundOver';
     } else if (winner === 'B') {
       over = true;
@@ -246,15 +257,24 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     if (over) events.push({ type: 'gameEnd', winner });
   }
 
+  // Nerve, kept per seat: every blank fired at yourself makes your next hit on somebody else take one life
+  // more. It stays until that hit lands. `damage` is what the seat whose turn it is would do.
+  function setNerve(seat, nerve, events) {
+    state.nerve[seat] = Math.min(MAX_DAMAGE - 1, nerve);
+    state.damage = 1 + state.nerve[state.turn];
+    events.push({ type: 'nerve', seat, nerve: state.nerve[seat], damage: 1 + state.nerve[seat] });
+  }
+
+  // A shot at yourself never passes the gun on, and never costs more than one life (two with a coal).
   function fire(by, target, events) {
     const { kind } = shells[state.shellIndex];
-    const damage = state.damage + (state.coal ? 1 : 0);
+    const self = by === target;
+    const damage = (self ? 1 : state.damage) + (state.coal ? 1 : 0);
     events.push({ type: 'fire', by, target, kind });
     if (last && by !== target) state.grudge[target] = by;
     removeShell();
     if (kind === 'blank') {
       gainFare(target, 1, events);
-      state.heat += 1;
     } else {
       const warded = state.badge[target];
       state.badge[target] = false;
@@ -266,13 +286,12 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
         state.silenced[target] = false;
         events.push({ type: 'out', seat: target });
       }
-      state.heat = 0;
     }
-    state.damage = Math.min(3, 1 + Math.floor(state.heat / 3));
-    events.push({ type: 'heat', heat: state.heat, damage: state.damage });
+    if (self && kind === 'blank' && state.damage < MAX_DAMAGE) setNerve(by, state.nerve[by] + 1, events);
+    else if (!self && kind === 'live' && state.nerve[by]) setNerve(by, 0, events);
     const left = standing();
     if (left.length === 1) return endRound(left[0], events);
-    advance(!(kind === 'blank' && by === target), events);
+    advance(!self || !alive(by), events);
   }
 
   // What `seat` may know about each shell of the current load.
@@ -373,6 +392,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
         events.push({ type: 'eject', kind: shells[state.shellIndex].kind });
         removeShell();
         advance(false, events);
+        reveal(seat, state.shellIndex, 'brake', events);
         break;
       case 'thermos':
         state.lives[who] += 1;
@@ -388,6 +408,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
         [shells[i], shells[last]] = [shells[last], shells[i]];
         state.coal = false;
         events.push({ type: 'swap' });
+        reveal(seat, i, 'points', events);
         break;
       }
       case 'badge':
@@ -397,6 +418,7 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
       case 'whistle':
         state.silenced[who] = true;
         events.push({ type: 'silenced', seat: who });
+        if (state.nerve[who]) setNerve(who, 0, events);
         break;
     }
   }
@@ -412,20 +434,32 @@ export function createGame({ mode: modeId = 'solo', seed, rng: source, round: fi
     },
     names: { ...names },
     start: newMatch,
-    // A fresh match between the same seats (duel and Last Ticket).
+    // A fresh match between the same seats (duel, Last Ticket, and co-op once it is won).
     rematch() {
-      if (!(modeId === 'duel' || last) || state.phase !== 'over') throw new Error('There is no rematch to be had yet.');
+      if (state.phase !== 'over' && !(modeId === 'coop' && state.phase === 'won')) throw new Error('There is no rematch to be had yet.');
       return newMatch();
     },
-    // Last Ticket, for a player who is not there: their turn goes by without a shot.
+    // For a player who is not there, or takes too long: their turn goes by without a shot.
     pass(seat) {
-      if (!last || state.phase !== 'play' || state.turn !== seat) return [];
-      const events = [];
+      if (state.phase !== 'play' || state.turn !== seat) return [];
+      const events = [{ type: 'pass', seat }];
       nextTurn(events);
+      events.push({ type: 'chamber', index: state.shellIndex });
       return events;
     },
-    // Last Ticket, for a player who will not be back: they are out.
+    // For a player who will not be back. Last Ticket: they are out. Duel: the match is their rival's.
     forfeit(seat) {
+      if (modeId === 'duel' && seats.includes(seat) && state.phase !== 'over') {
+        const events = [{ type: 'out', seat, left: true }];
+        state.lives[seat] = 0;
+        if (state.phase === 'play') endRound(foeTeam(seat), events, true);
+        else {
+          state.phase = 'over';
+          state.winner = foeTeam(seat);
+          events.push({ type: 'gameEnd', winner: state.winner });
+        }
+        return events;
+      }
       if (!last || state.phase !== 'play' || !seats.includes(seat) || !alive(seat)) return [];
       const events = [{ type: 'out', seat, left: true }];
       state.lives[seat] = 0;

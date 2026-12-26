@@ -10,6 +10,7 @@ function invariants(g, events) {
     assert.ok(s.fare[seat] >= 0 && s.fare[seat] <= 9);
     assert.ok(s.bag[seat].length <= 4 && s.bag[seat].every((id) => ITEMS[id]));
   }
+  assert.equal(s.damage, 1 + s.nerve[s.turn]);
   assert.ok(s.damage >= 1 && s.damage <= 3 && s.loadSize >= 6 && s.loadSize <= 12);
   assert.ok(s.blankLeft >= 0 && s.liveLeft >= 0);
   assert.equal(s.blankLeft + s.liveLeft, s.loadSize - s.shellIndex);
@@ -93,6 +94,6 @@ test('balance: duel between equal players is close to even', (t) => {
     const edge = (100 * opener) / rounds;
     t.diagnostic(`${label}: p1 wins ${match.toFixed(1)}% of matches; the opener wins ${edge.toFixed(1)}% of rounds`);
     assert.ok(Math.abs(match - 50) <= 3);
-    assert.ok(edge >= 45 && edge <= 60);
+    assert.ok(edge >= 43 && edge <= 57);
   }
 });

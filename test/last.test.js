@@ -40,6 +40,9 @@ test('turn order is clockwise and skips any pattern of eliminated seats', () => 
       for (const s of SEATS) g.state.lives[s] = living.includes(s) ? 4 : 0;
       g.state.turn = from;
       g.act(from, shoot(from));
+      assert.equal(g.state.turn, from, 'a shot at yourself keeps the gun');
+      g.state.shellIndex = 0;
+      g.pass(from);
       const at = SEATS.indexOf(from);
       const next = [1, 2, 3].map((k) => SEATS[(at + k) % 4]).find((s) => living.includes(s));
       assert.equal(g.state.turn, next, `${living} from ${from}`);
@@ -86,7 +89,7 @@ test('the last living seat wins, and rematch starts a fresh match', () => {
   const victim = SEATS.find((s) => s !== me);
   for (const s of SEATS) g.state.lives[s] = s === me ? 4 : s === victim ? 1 : 0;
   const ev = g.act(me, shoot(victim));
-  assert.deepEqual(types(ev), ['fire', 'hurt', 'out', 'heat', 'roundEnd', 'gameEnd']);
+  assert.deepEqual(types(ev), ['fire', 'hurt', 'out', 'roundEnd', 'gameEnd']);
   const team = 'ABCD'[SEATS.indexOf(me)];
   assert.deepEqual([g.state.phase, g.state.winner, g.state.winnerSeat, g.state.score[team]], ['over', team, me, 1]);
   assert.deepEqual(g.legal(me), []);
@@ -97,7 +100,7 @@ test('the last living seat wins, and rematch starts a fresh match', () => {
   assert.deepEqual(Object.values(g.state.lives), [4, 4, 4, 4]);
 });
 
-test('rematch also serves duel, and no other mode', () => {
+test('rematch also serves duel, and co-op once it is won', () => {
   const duel = createGame({ mode: 'duel', seed: 3 });
   duel.start();
   assert.throws(() => duel.rematch());
@@ -105,6 +108,11 @@ test('rematch also serves duel, and no other mode', () => {
   duel.rematch();
   assert.deepEqual([duel.state.phase, duel.state.score], ['play', { A: 0, B: 0 }]);
   assert.ok(!('winnerSeat' in duel.state) && !('grudge' in duel.state));
+  const coop = createGame({ mode: 'coop', seed: 3 });
+  coop.start();
+  Object.assign(coop.state, { phase: 'won', round: 2 });
+  coop.rematch();
+  assert.deepEqual([coop.state.phase, coop.state.round], ['play', 0]);
   for (const [mode, phase] of [['solo', 'won'], ['coop', 'lost']]) {
     const g = createGame({ mode, seed: 3 });
     g.start();
@@ -187,7 +195,7 @@ test('an absent player: the turn goes by, or they are out for good', () => {
   const next = g.state.seats[(g.state.seats.indexOf(me) + 1) % 3];
   const other = g.state.seats.find((s) => s !== me && s !== next);
   assert.deepEqual(g.pass(next), [], 'not their turn');
-  assert.deepEqual(types(g.pass(me)), ['turnStart']);
+  assert.deepEqual(types(g.pass(me)), ['pass', 'turnStart', 'chamber']);
   assert.deepEqual([g.state.turn, g.state.shellIndex], [next, 0]);
 
   assert.deepEqual(types(g.forfeit(next)), ['out', 'turnStart'], 'on their own turn');
@@ -201,9 +209,17 @@ test('an absent player: the turn goes by, or they are out for good', () => {
   const turn = waiting.state.turn;
   assert.deepEqual(types(waiting.forfeit(waiting.state.seats.find((s) => s !== turn))), ['out'], 'out of turn');
   assert.equal(waiting.state.turn, turn);
-  const duel = createGame({ mode: 'duel', seed: 1 });
-  duel.start();
-  assert.deepEqual([duel.pass(duel.state.turn), duel.forfeit('p1')], [[], []], 'Last Ticket only');
+  const solo = createGame({ mode: 'solo', seed: 1 });
+  solo.start();
+  assert.deepEqual(solo.forfeit('p1'), [], 'a story cannot be forfeited');
+  for (const phase of ['play', 'roundOver']) { // leaving a duel hands the match to the rival
+    const duel = createGame({ mode: 'duel', seed: 1 });
+    duel.start();
+    duel.state.phase = phase;
+    assert.equal(types(duel.forfeit('p1')).at(-1), 'gameEnd');
+    assert.deepEqual([duel.state.phase, duel.state.winner], ['over', 'B']);
+    assert.deepEqual(duel.forfeit('p2'), []);
+  }
 });
 
 test('the table can agree on one to eight lives, which a rematch keeps', () => {
