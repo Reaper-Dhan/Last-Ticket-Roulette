@@ -4,6 +4,7 @@ import { MAX_LIVES } from '../engine.js';
 import { MARK } from './marks.js';
 import { ICON } from './icons.js';
 import { STAMPS } from './record.js';
+import { createFit } from './fit.js';
 import { PROLOGUE, CHAPTERS, EPILOGUES, PREMISE } from './story.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -12,6 +13,7 @@ const MODE_TITLE = { coop: 'Co-op: two against the Conductor', duel: 'Duel: one 
 export function createScreens(root, { settings, items, on, hud }) {
   const veil = root.querySelector('[data-veil]');
   const sheet = veil.querySelector('.sheet');
+  const fit = createFit(sheet);
   let dialog = null;
   let returnFocus = null;
 
@@ -19,11 +21,12 @@ export function createScreens(root, { settings, items, on, hud }) {
     on.opening();
     if (!dialog) returnFocus = document.activeElement;
     dialog = { name, onClose };
-    sheet.innerHTML = html;
+    sheet.innerHTML = `<div class="page">${html}</div>`;
     sheet.dataset.name = name;
     veil.hidden = false;
     veil.dataset.name = name;
     hud.inert = true;
+    fit();
     sheet.scrollTop = 0;
     (sheet.querySelector(focus || '[data-focus]') || sheet.querySelector('button'))?.focus({ preventScroll: true });
     on.changed();
@@ -327,6 +330,7 @@ export function createScreens(root, { settings, items, on, hud }) {
     sheet.querySelector('[data-wait="end"]').innerHTML = end;
     sheet.querySelector('[data-chat]').hidden = !settings.chat || humans < 2;
     if (!again || active) ((held && sheet.querySelector(held)) ?? sheet.querySelector('[data-focus]')).focus({ preventScroll: true });
+    if (!again) fit();
     on.changed();
     step('ai', on.fill);
     step('lives', on.lives);

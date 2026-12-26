@@ -203,10 +203,22 @@ kbd { font: 600 12px/1 var(--body); border: 1px solid currentColor; border-radiu
 .sign h2 { font-size: clamp(56px, 11vw, 120px); text-shadow: 0 4px 24px #000; }
 
 /* ================= dialogs ================= */
-.veil { position: absolute; inset: 0; display: flex; padding: 16px; overflow: auto; pointer-events: auto; background: rgba(var(--night),.72); z-index: 4; }
-.sheet { margin: auto; width: min(460px, 100%); max-height: 100%; overflow: auto; padding: 26px 26px 22px; display: flex; flex-direction: column; gap: 13px; animation: settle .25s ease-out;
+.veil { position: absolute; inset: 0; display: flex; padding: 16px; overflow: hidden; pointer-events: auto; background: rgba(var(--night),.72); z-index: 4; }
+.sheet { position: relative; margin: auto; width: min(460px, 100%); max-height: 100%; overflow: hidden auto; scrollbar-width: none; padding: 26px 26px 22px; gap: 13px; animation: settle .25s ease-out;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.6); font-size: 16px; }
-.sheet > * { flex: none; }
+.sheet::-webkit-scrollbar { display: none; }
+.sheet.more { mask-image: linear-gradient(#000 calc(100% - 44px), transparent); } /* there is more below */
+.page { display: flex; flex-direction: column; gap: inherit; }
+.page > * { flex: none; }
+/* two columns, when one does not fit: see fit.js */
+.sheet.wide { width: min(920px, 100%); }
+.sheet.wide[data-name="rules"] { width: min(1080px, 100%); }
+.wide .page { display: block; columns: 2; column-gap: 30px; }
+.wide :is(.page, [data-wait]) > * { break-inside: avoid; margin-bottom: 12px; }
+.wide :is(.page, [data-wait]) > :is(h2, .stamp-label), .wide .page > button:last-child, .wide [data-wait="end"] > button:last-child { column-span: all; }
+.wide .page > button:last-child, .wide [data-wait="end"] > button:last-child { width: 100%; margin-bottom: 0; }
+.wide [data-wait] > button { width: 100%; }
+.wide .stamps { column-span: all; margin-top: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .sheet h2 { font-size: 34px; }
 .stamp-label { font: 600 15px/1.2 var(--sign); color: var(--amber); }
 /* the title and the story are scenes: the carriage stays visible */
@@ -216,7 +228,7 @@ kbd { font: 600 12px/1 var(--body); border: 1px solid currentColor; border-radiu
 .sheet[data-name="title"] h1 { font-size: clamp(64px, 7.4vw, 88px); line-height: .86; margin-left: -3px; white-space: nowrap; }
 .sheet[data-name="title"] h1 span { display: block; color: var(--red); }
 .tagline { font-size: 18px; margin-bottom: 8px; }
-.sheet:is([data-name="ending"], [data-name="story"]) { margin: auto auto 8px clamp(0px, 5vw, 96px); background: color-mix(in srgb, var(--card) 94%, transparent); }
+.sheet:is([data-name="ending"], [data-name="story"]) { max-height: calc(100% - 8px); margin: auto auto 8px clamp(0px, 5vw, 96px); background: color-mix(in srgb, var(--card) 94%, transparent); }
 .tale { display: flex; flex-direction: column; gap: 10px; font-size: 17px; line-height: 1.55; }
 .premise { color: var(--soft); }
 .sheet button:disabled { opacity: .45; }
@@ -484,7 +496,8 @@ textarea { width: 100%; font: 500 15px/1.4 var(--body); background: #0b0c10; col
 .chat .note { font-size: 14px; color: #ff7a6c; }
 .chat .note:empty { display: none; }
 .sheet [data-chat] { border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px 12px; }
-.sheet .chat ol { height: auto; max-height: 148px; }
+.sheet .chat ol { height: 96px; }
+.chat ol, .rooms { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 [data-wait] { display: contents; }
 [data-wait] > * { flex: none; }
 @media (max-width: 700px) and (max-aspect-ratio: 1/1) {
@@ -523,4 +536,25 @@ textarea { width: 100%; font: 500 15px/1.4 var(--body); background: #0b0c10; col
   [data-name="title"] .pair { gap: 7px; }
   [data-name="title"] .stack button.primary { font-size: 19px; padding: 6px 12px; }
   [data-name="title"] .stack button.primary small { font-size: 12.5px; line-height: 1.25; }
+}
+/* ---------- menus in a low window or on a small phone: less air, same words ---------- */
+@media (max-height: 700px) {
+  .veil { padding: 10px; }
+  .sheet { padding: 16px 18px 14px; gap: 9px; font-size: 15px; }
+  .sheet h2 { font-size: 28px; }
+  .sheet:not([data-name="title"]) button.primary { font-size: 20px; padding: 8px 14px; }
+  .sheet .premise, [data-name="waiting"] .stamp-label { display: none; }
+  .row { min-height: 40px; } .row input[type="range"] { height: 38px; }
+  .row select, .field input { min-height: 42px; }
+  .code span { font-size: 38px; padding: 7px 6px; min-width: 50px; }
+  .sheet .chat ol { height: 64px; }
+  .sheet [data-chat] { padding: 6px 10px 10px; }
+  .stamps li { padding: 6px 10px; } .stamps small { font-size: 13px; }
+  .themes { gap: 6px; } .themes button { padding: 5px 10px 5px 6px; } .look { height: 38px; }
+  .wide :is(.page, [data-wait]) > * { margin-bottom: 9px; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .stamps small { font-size: 12px; line-height: 1.2; } .stamps li { padding: 4px 8px; } .stamps b { font-size: 16px; }
+  .sheet[data-name="themes"] { width: min(620px, 100%); }
+  .themes { grid-template-columns: 1fr 1fr; } .themes small { font-size: 12px; line-height: 1.25; }
 }
